@@ -34,9 +34,9 @@ const SIZE: Record<UnitType | "employee", { w: number; h: number }> = {
   employee: { w: 268, h: 78 },
 };
 
-const GAP_X = 64;
-const GAP_Y = 14;
-const ROOT_GAP = 36;
+const GAP_X = 28;
+const GAP_Y = 56;
+const ROOT_GAP = 72;
 const PAD = 32;
 
 export function setsEqual(a: Set<string>, b: Set<string>): boolean {
@@ -98,11 +98,11 @@ export function buildLayout(opts: {
     .filter((unit) => unit.type === "company")
     .map((unit) => unitNode(unit, null));
 
-  let y = PAD;
+  let x = PAD;
   for (const root of roots) {
     measure(root);
-    place(root, PAD, y);
-    y += root.subtreeHeight + ROOT_GAP;
+    place(root, x, PAD);
+    x += root.subtreeWidth + ROOT_GAP;
   }
 
   const nodes: ChartNode[] = [];
@@ -159,7 +159,7 @@ export function buildLayout(opts: {
           childCount: 0,
           x: 0,
           y: 0,
-          subtreeHeight: SIZE.employee.h,
+          subtreeWidth: SIZE.employee.w,
         });
       }
     }
@@ -176,7 +176,7 @@ export function buildLayout(opts: {
       childCount: childUnits.length + staff.length,
       x: 0,
       y: 0,
-      subtreeHeight: 0,
+      subtreeWidth: 0,
     };
   }
 }
@@ -195,36 +195,37 @@ type Draft = {
   childCount: number;
   x: number;
   y: number;
-  subtreeHeight: number;
+  subtreeWidth: number;
 };
 
 function measure(node: Draft): number {
   if (node.children.length === 0) {
-    node.subtreeHeight = node.height;
-    return node.subtreeHeight;
+    node.subtreeWidth = node.width;
+    return node.subtreeWidth;
   }
   let total = 0;
   for (const child of node.children) total += measure(child);
-  total += GAP_Y * (node.children.length - 1);
-  node.subtreeHeight = Math.max(node.height, total);
-  return node.subtreeHeight;
+  total += GAP_X * (node.children.length - 1);
+  node.subtreeWidth = Math.max(node.width, total);
+  return node.subtreeWidth;
 }
 
-function place(node: Draft, x: number, yTop: number): void {
-  node.x = x;
+function place(node: Draft, xLeft: number, y: number): void {
+  node.y = y;
   if (node.children.length === 0) {
-    node.y = yTop;
+    node.x = xLeft;
     return;
   }
   let childrenTotal = 0;
-  for (const child of node.children) childrenTotal += child.subtreeHeight;
-  childrenTotal += GAP_Y * (node.children.length - 1);
-  const childrenTop = yTop + (node.subtreeHeight - childrenTotal) / 2;
-  node.y = yTop + (node.subtreeHeight - node.height) / 2;
-  let cursor = childrenTop;
+  for (const child of node.children) childrenTotal += child.subtreeWidth;
+  childrenTotal += GAP_X * (node.children.length - 1);
+  const childrenLeft = xLeft + (node.subtreeWidth - childrenTotal) / 2;
+  node.x = xLeft + (node.subtreeWidth - node.width) / 2;
+  let cursor = childrenLeft;
+  const childY = y + node.height + GAP_Y;
   for (const child of node.children) {
-    place(child, x + node.width + GAP_X, cursor);
-    cursor += child.subtreeHeight + GAP_Y;
+    place(child, cursor, childY);
+    cursor += child.subtreeWidth + GAP_X;
   }
 }
 

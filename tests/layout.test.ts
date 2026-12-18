@@ -13,6 +13,8 @@ function employee(id: string, fullName: string, unitId: string, companyId: strin
     id,
     fullName,
     position: "Инженер",
+    email: null,
+    telegram: null,
     legalEntity: "ООО «Демо»",
     unitId,
     managerId: null,
@@ -63,16 +65,46 @@ describe("org chart layout", () => {
     });
     const people = open.nodes.filter((node) => node.kind === "employee");
     expect(people).toHaveLength(2);
+    const company = open.nodes.find((node) => node.id === "c");
+    const department = open.nodes.find((node) => node.id === "d");
     const team = open.nodes.find((node) => node.id === "t");
-    expect(team).toBeTruthy();
+    expect(company && department && team).toBeTruthy();
+    expect(department!.y).toBeGreaterThan(company!.y + company!.height);
+    expect(team!.y).toBeGreaterThan(department!.y + department!.height);
     for (const person of people) {
-      expect(person.x).toBeGreaterThan((team?.x ?? 0) + (team?.width ?? 0));
+      expect(person.y).toBeGreaterThan(team!.y + team!.height);
     }
+    const [left, right] = [...people].sort((a, b) => a.x - b.x);
+    expect(left!.x + left!.width).toBeLessThan(right!.x);
+    expect(left!.y).toBe(right!.y);
+    const spanMid = (left!.x + right!.x + right!.width) / 2;
+    expect(Math.abs(spanMid - (team!.x + team!.width / 2))).toBeLessThan(1);
     for (let i = 0; i < open.nodes.length; i += 1) {
       for (let j = i + 1; j < open.nodes.length; j += 1) {
         expect(overlaps(open.nodes[i]!, open.nodes[j]!)).toBe(false);
       }
     }
+  });
+
+  it("keeps every company at the top and grows the next company sideways", () => {
+    const extra = [
+      ...units,
+      unit("c2", "company", "Вторая", null, 1),
+      unit("d2", "department", "Смежный", "c2"),
+    ];
+    const layout = buildLayout({
+      units: extra,
+      employees,
+      expanded: expansionFor("departments", extra),
+      companyId: null,
+    });
+    const first = layout.nodes.find((node) => node.id === "c");
+    const second = layout.nodes.find((node) => node.id === "c2");
+    const child = layout.nodes.find((node) => node.id === "d");
+    expect(first && second && child).toBeTruthy();
+    expect(first!.y).toBe(second!.y);
+    expect(second!.x).toBeGreaterThan(first!.x + first!.width);
+    expect(child!.y).toBeGreaterThan(first!.y + first!.height);
   });
 
   it("fits a wide chart inside the viewport", () => {

@@ -37,6 +37,8 @@ export const createEmployeeSchema = z
   .object({
     fullName: z.string().trim().min(1, "Укажите ФИО").max(200),
     position: z.string().trim().max(200).optional(),
+    email: z.string().max(320).nullable().optional(),
+    telegram: z.string().max(80).nullable().optional(),
     legalEntity: z.string().trim().min(1, "Укажите юридическое лицо").max(200),
     unitId: z.string().uuid("Некорректная команда"),
     managerId: z.string().uuid("Некорректный руководитель").nullable().optional(),
@@ -47,6 +49,8 @@ export const updateEmployeeSchema = z
   .object({
     fullName: z.string().trim().min(1, "Укажите ФИО").max(200).optional(),
     position: z.string().trim().max(200).optional(),
+    email: z.string().max(320).nullable().optional(),
+    telegram: z.string().max(80).nullable().optional(),
     legalEntity: z.string().trim().min(1, "Укажите юридическое лицо").max(200).optional(),
     unitId: z.string().uuid("Некорректная команда").optional(),
     managerId: z.string().uuid("Некорректный руководитель").nullable().optional(),

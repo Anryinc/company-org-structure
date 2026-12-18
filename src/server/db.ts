@@ -96,13 +96,34 @@ export function migrate(db: Database.Database): void {
       applied_at INTEGER NOT NULL
     );
   `);
-  const existing = db.prepare("SELECT version FROM schema_migrations WHERE version = 1").get() as
+  if (!hasVersion(db, 1)) {
+    const apply = db.transaction(() => {
+      db.exec(SCHEMA_V1);
+      markVersion(db, 1);
+    });
+    apply();
+  }
+  if (!hasVersion(db, 2)) {
+    const apply = db.transaction(() => {
+      const columns = new Set(
+        (db.prepare("PRAGMA table_info(employees)").all() as Array<{ name: string }>).map((column) => column.name),
+      );
+      for (const name of ["email", "email_folded", "telegram", "telegram_folded"]) {
+        if (!columns.has(name)) db.exec(`ALTER TABLE employees ADD COLUMN ${name} TEXT`);
+      }
+      markVersion(db, 2);
+    });
+    apply();
+  }
+}
+
+function hasVersion(db: Database.Database, version: number): boolean {
+  const row = db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get(version) as
     | { version: number }
     | undefined;
-  if (existing) return;
-  const apply = db.transaction(() => {
-    db.exec(SCHEMA_V1);
-    db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)").run(Date.now());
-  });
-  apply();
+  return Boolean(row);
+}
+
+function markVersion(db: Database.Database, version: number): void {
+  db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(version, Date.now());
 }

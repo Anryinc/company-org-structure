@@ -162,15 +162,15 @@ export function OrgChart({
             const from = byKey.get(edge.from);
             const to = byKey.get(edge.to);
             if (!from || !to) return null;
-            const x1 = from.x + from.width;
-            const y1 = from.y + from.height / 2;
-            const x2 = to.x;
-            const y2 = to.y + to.height / 2;
-            const mid = (x1 + x2) / 2;
+            const x1 = from.x + from.width / 2;
+            const y1 = from.y + from.height;
+            const x2 = to.x + to.width / 2;
+            const y2 = to.y;
+            const mid = (y1 + y2) / 2;
             return (
               <path
                 key={`${edge.from}-${edge.to}`}
-                d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
+                d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
               />
             );
           })}

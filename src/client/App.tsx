@@ -244,6 +244,8 @@ export function App() {
     draft: {
       fullName: string;
       position: string;
+      email: string | null;
+      telegram: string | null;
       legalEntity: string;
       unitId: string;
       managerId: string | null;
@@ -254,6 +256,8 @@ export function App() {
     const payload = {
       fullName: draft.fullName,
       position: draft.position,
+      email: draft.email,
+      telegram: draft.telegram,
       legalEntity: draft.legalEntity,
       unitId: draft.unitId,
       managerId: draft.managerId,
@@ -331,7 +335,7 @@ export function App() {
             aria-expanded={searchOpen}
             aria-controls="search-results"
             aria-autocomplete="list"
-            placeholder="ФИО, должность, руководитель, отдел, компания"
+            placeholder="ФИО, должность, почта, Telegram, отдел, компания"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onFocus={() => {

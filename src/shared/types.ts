@@ -14,6 +14,8 @@ export type EmployeeDTO = {
   id: string;
   fullName: string;
   position: string;
+  email: string | null;
+  telegram: string | null;
   legalEntity: string;
   unitId: string;
   managerId: string | null;

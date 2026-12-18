@@ -332,6 +332,8 @@ export async function buildApp(overrides: Partial<AppConfig> = {}): Promise<Buil
     const employee = createEmployee(db, {
       fullName: body.fullName,
       position: body.position,
+      email: body.email,
+      telegram: body.telegram,
       legalEntity: body.legalEntity,
       unitId: body.unitId,
       managerId: body.managerId ?? null,
@@ -343,7 +345,7 @@ export async function buildApp(overrides: Partial<AppConfig> = {}): Promise<Buil
       entityType: "employee",
       entityId: employee.id,
       ip: clientIp(req),
-      meta: { fields: "fullName,position,legalEntity,unitId,managerId" },
+      meta: { fields: "fullName,position,email,telegram,legalEntity,unitId,managerId" },
     });
     return employee;
   });

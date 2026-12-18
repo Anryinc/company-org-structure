@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { ContactError, mailtoHref, normalizeEmail, normalizeTelegram, telegramHref } from "../../shared/contacts.js";
 import type { AuditEntryDTO, EmployeeDTO, UnitDTO, UnitType } from "../../shared/types.js";
 import { ACTION_LABEL, ADD_LABEL, PARENT_TYPE, UNIT_LABEL, ancestry, formatWhen } from "../format.js";
 import { Avatar } from "./OrgChart.js";
@@ -6,6 +7,8 @@ import { Avatar } from "./OrgChart.js";
 type EmployeeDraft = {
   fullName: string;
   position: string;
+  email: string | null;
+  telegram: string | null;
   legalEntity: string;
   unitId: string;
   managerId: string | null;
@@ -71,6 +74,18 @@ export function EmployeeCard({
           <dd>{employee.department}</dd>
         </div>
         <div>
+          <dt>Почта</dt>
+          <dd>
+            <ContactLink kind="email" value={employee.email} />
+          </dd>
+        </div>
+        <div>
+          <dt>Telegram</dt>
+          <dd>
+            <ContactLink kind="telegram" value={employee.telegram} />
+          </dd>
+        </div>
+        <div>
           <dt>Оформлен</dt>
           <dd>{employee.legalEntity}</dd>
         </div>
@@ -90,6 +105,23 @@ export function EmployeeCard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function ContactLink({ kind, value }: { kind: "email" | "telegram"; value: string | null }) {
+  if (!value) return <>Не указано</>;
+  if (kind === "email") {
+    const href = mailtoHref(value);
+    return href ? <a href={href}>{value}</a> : <>{value}</>;
+  }
+  const href = telegramHref(value);
+  const label = `@${value.replace(/^@+/, "")}`;
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  ) : (
+    <>{label}</>
   );
 }
 
@@ -113,6 +145,8 @@ export function EmployeeForm({
   const teams = units.filter((unit) => unit.type === "team");
   const [fullName, setFullName] = useState(employee?.fullName ?? "");
   const [position, setPosition] = useState(employee?.position ?? "");
+  const [email, setEmail] = useState(employee?.email ?? "");
+  const [telegram, setTelegram] = useState(employee?.telegram ? `@${employee.telegram}` : "");
   const [legalEntity, setLegalEntity] = useState(employee?.legalEntity ?? "");
   const [unitId, setUnitId] = useState(employee?.unitId ?? presetUnitId ?? teams[0]?.id ?? "");
   const [managerId, setManagerId] = useState(employee?.managerId ?? "");
@@ -162,12 +196,23 @@ export function EmployeeForm({
       setError("Допустимы только JPEG, PNG или WebP");
       return;
     }
+    let normalizedEmail: string | null;
+    let normalizedTelegram: string | null;
+    try {
+      normalizedEmail = normalizeEmail(email);
+      normalizedTelegram = normalizeTelegram(telegram);
+    } catch (err) {
+      setError(err instanceof ContactError ? err.message : "Проверьте почту и Telegram");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await onSubmit({
         fullName: fullName.trim(),
         position: position.trim(),
+        email: normalizedEmail,
+        telegram: normalizedTelegram,
         legalEntity: legalEntity.trim(),
         unitId,
         managerId: managerId || null,
@@ -196,6 +241,29 @@ export function EmployeeForm({
       <label>
         Должность
         <input value={position} onChange={(event) => setPosition(event.target.value)} maxLength={200} />
+      </label>
+      <label>
+        Почта
+        <input
+          type="email"
+          inputMode="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          maxLength={254}
+          autoComplete="off"
+          placeholder="name@company.ru"
+        />
+      </label>
+      <label>
+        Telegram
+        <input
+          value={telegram}
+          onChange={(event) => setTelegram(event.target.value)}
+          maxLength={64}
+          autoComplete="off"
+          placeholder="@username"
+          spellCheck={false}
+        />
       </label>
       <label>
         Команда

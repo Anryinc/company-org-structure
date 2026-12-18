@@ -105,6 +105,8 @@ function seed(database: Database.Database): void {
     position: string,
     unitId: string,
     legalEntity: string,
+    email: string | null,
+    telegram: string | null,
   ) =>
     createEmployee(database, {
       fullName,
@@ -112,27 +114,29 @@ function seed(database: Database.Database): void {
       legalEntity,
       unitId,
       managerId: null,
+      email,
+      telegram,
     }).id;
 
-  const orlov = person("Орлов Николай Сергеевич", "Генеральный директор", northLead, northLegal);
-  const belova = person("Белова Марина Игоревна", "Директор по разработке", engOffice, northLegal);
-  const kim = person("Ким Андрей Павлович", "Руководитель отдела платформы", services, northLegal);
-  const sokolova = person("Соколова Дарья Викторовна", "Тимлид интерфейсов", uiTeam, northLegal);
-  const egorov = person("Егоров Павел Андреевич", "Инженер-программист", uiTeam, reserve);
-  const morozova = person("Морозова Алина Сергеевна", "Инженер-программист", uiTeam, reserve);
-  const volkov = person("Волков Илья Дмитриевич", "Тимлид сервисов", services, northLegal);
-  const pchelkin = person("Пчёлкин Артём Олегович", "Инженер-программист", services, northLegal);
-  const kuznetsova = person("Кузнецова Ольга Николаевна", "Руководитель отдела качества", qa, northLegal);
-  const lebedev = person("Лебедев Сергей Игоревич", "Тестировщик", qa, reserve);
-  const novikova = person("Новикова Елена Васильевна", "Директор по персоналу", hiring, northLegal);
-  const fedorova = person("Фёдорова Карина Максимовна", "Рекрутер", hiring, northLegal);
+  const orlov = person("Орлов Николай Сергеевич", "Генеральный директор", northLead, northLegal, "n.orlov@severnaya.example", "@n_orlov");
+  const belova = person("Белова Марина Игоревна", "Директор по разработке", engOffice, northLegal, "m.belova@severnaya.example", "m_belova");
+  const kim = person("Ким Андрей Павлович", "Руководитель отдела платформы", services, northLegal, "a.kim@severnaya.example", "https://t.me/a_kim");
+  const sokolova = person("Соколова Дарья Викторовна", "Тимлид интерфейсов", uiTeam, northLegal, "d.sokolova@severnaya.example", "@d_sokolova");
+  const egorov = person("Егоров Павел Андреевич", "Инженер-программист", uiTeam, reserve, "p.egorov@kadrovy.example", "@p_egorov");
+  const morozova = person("Морозова Алина Сергеевна", "Инженер-программист", uiTeam, reserve, "a.morozova@kadrovy.example", "@a_morozova");
+  const volkov = person("Волков Илья Дмитриевич", "Тимлид сервисов", services, northLegal, "i.volkov@severnaya.example", "@i_volkov");
+  const pchelkin = person("Пчёлкин Артём Олегович", "Инженер-программист", services, northLegal, "a.pchelkin@severnaya.example", "@artem_pchelkin");
+  const kuznetsova = person("Кузнецова Ольга Николаевна", "Руководитель отдела качества", qa, northLegal, "o.kuznetsova@severnaya.example", "@o_kuznetsova");
+  const lebedev = person("Лебедев Сергей Игоревич", "Тестировщик", qa, reserve, null, null);
+  const novikova = person("Новикова Елена Васильевна", "Директор по персоналу", hiring, northLegal, "e.novikova@severnaya.example", "@e_novikova");
+  const fedorova = person("Фёдорова Карина Максимовна", "Рекрутер", hiring, northLegal, "k.fedorova@severnaya.example", "@k_fedorova");
 
-  const smirnov = person("Смирнов Алексей Петрович", "Генеральный директор", poleLead, poleLegal);
-  const vasileva = person("Васильева Ирина Олеговна", "Директор консалтинга", research, poleLegal);
-  const popov = person("Попов Денис Аркадьевич", "Аналитик", research, poleLegal);
-  const zaytseva = person("Зайцева Ксения Романовна", "Консультант", projects, poleLegal);
-  const mikhailov = person("Михайлов Глеб Андреевич", "Руководитель поддержки", support, poleLegal);
-  const orlova = person("Орлова Вера Павловна", "Специалист поддержки", support, poleLegal);
+  const smirnov = person("Смирнов Алексей Петрович", "Генеральный директор", poleLead, poleLegal, "a.smirnov@polyus.example", "@a_smirnov");
+  const vasileva = person("Васильева Ирина Олеговна", "Директор консалтинга", research, poleLegal, "i.vasileva@polyus.example", "@i_vasileva");
+  const popov = person("Попов Денис Аркадьевич", "Аналитик", research, poleLegal, "d.popov@polyus.example", "@d_popov");
+  const zaytseva = person("Зайцева Ксения Романовна", "Консультант", projects, poleLegal, "k.zaytseva@polyus.example", "@k_zaytseva");
+  const mikhailov = person("Михайлов Глеб Андреевич", "Руководитель поддержки", support, poleLegal, "g.mikhailov@polyus.example", "@g_mikhailov");
+  const orlova = person("Орлова Вера Павловна", "Специалист поддержки", support, poleLegal, "v.orlova@polyus.example", "@v_orlova");
 
   const link = (id: string, managerId: string) => updateEmployee(database, id, { managerId });
   link(belova, orlov);

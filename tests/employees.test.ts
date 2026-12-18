@@ -70,7 +70,10 @@ describe("employee CRUD", () => {
     expect(body.department).toBe("Департамент");
     expect(body.company).toBe("Альфа");
     expect(body.legalEntity).toBe("ООО «Кадровый резерв»");
+    expect(body.email).toBeNull();
+    expect(body.telegram).toBeNull();
     expect(card.body).not.toContain("name_folded");
+    expect(card.body).not.toContain("email_folded");
 
     const self = await postJson(
       ctx.app,
@@ -120,5 +123,54 @@ describe("employee CRUD", () => {
     expect(audit).toContain("employee.delete");
     expect(audit).not.toContain("Пчёлкин");
     expect(audit).not.toContain(lead.fullName);
+  });
+
+  it("normalizes email and telegram and rejects unsafe values", async () => {
+    const created = await createEmployee(ctx.app, cookie, csrf, {
+      fullName: "Иванов Пётр Сергеевич",
+      legalEntity: "ООО «Альфа»",
+      unitId: teamId,
+      email: "  User.Name@Example.com ",
+      telegram: "https://t.me/Ivan_Petrov",
+    });
+    expect(created.email).toBe("user.name@example.com");
+    expect(created.telegram).toBe("ivan_petrov");
+
+    const scriptMail = await postJson(ctx.app, `/api/admin/employees/${created.id}`, cookie, csrf, { email: "javascript:alert(1)" }, "PATCH");
+    expect(scriptMail.status).toBe(400);
+    const scriptTelegram = await postJson(
+      ctx.app,
+      `/api/admin/employees/${created.id}`,
+      cookie,
+      csrf,
+      { telegram: "javascript:alert(1)" },
+      "PATCH",
+    );
+    expect(scriptTelegram.status).toBe(400);
+    const foreignLink = await postJson(
+      ctx.app,
+      `/api/admin/employees/${created.id}`,
+      cookie,
+      csrf,
+      { telegram: "https://evil.example/phish" },
+      "PATCH",
+    );
+    expect(foreignLink.status).toBe(400);
+
+    const cleared = await postJson<EmployeeDTO>(
+      ctx.app,
+      `/api/admin/employees/${created.id}`,
+      cookie,
+      csrf,
+      { email: "   ", telegram: null },
+      "PATCH",
+    );
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.email).toBeNull();
+    expect(cleared.body.telegram).toBeNull();
+
+    const audit = JSON.stringify(ctx.db.prepare("SELECT meta FROM audit_logs").all());
+    expect(audit).not.toContain("user.name@example.com");
+    expect(audit).not.toContain("ivan_petrov");
   });
 });

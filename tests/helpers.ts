@@ -142,6 +142,8 @@ export async function createEmployee(
   input: {
     fullName: string;
     position?: string;
+    email?: string | null;
+    telegram?: string | null;
     legalEntity: string;
     unitId: string;
     managerId?: string | null;

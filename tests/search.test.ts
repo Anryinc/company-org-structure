@@ -26,6 +26,8 @@ describe("search and company filter", () => {
       fullName: "Пчёлкин Артём Олегович",
       position: "Инженер-программист",
       legalEntity: "ООО «Кадровый резерв»",
+      email: "A.Pchelkin@Severnaya.example",
+      telegram: "@artem_pchelkin",
       unitId: team.id,
       managerId: lead.id,
     });
@@ -59,6 +61,9 @@ describe("search and company filter", () => {
       "связи",
       "альфа",
       "кадровый резерв",
+      "a.pchelkin@severnaya.example",
+      "@artem_pchelkin",
+      "artem_pchelkin",
     ];
     for (const q of queries) {
       const res = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent(q)}` });
@@ -68,12 +73,23 @@ describe("search and company filter", () => {
     }
   });
 
+  it("returns the normalized contact fields", async () => {
+    const res = await ctx.app.inject({ method: "GET", url: "/api/search?q=artem_pchelkin" });
+    const person = (res.json() as SearchResponse).results.find((item) => item.id === pchelkinId);
+    expect(person?.email).toBe("a.pchelkin@severnaya.example");
+    expect(person?.telegram).toBe("artem_pchelkin");
+    expect(res.body).not.toContain("email_folded");
+  });
+
   it("does not treat LIKE wildcards as operators", async () => {
-    for (const q of ["%", "_", "' OR 1=1 --"]) {
+    for (const q of ["%", "' OR 1=1 --"]) {
       const res = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent(q)}` });
       expect(res.statusCode).toBe(200);
       expect((res.json() as SearchResponse).results).toEqual([]);
     }
+    const literal = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent("_")}` });
+    const ids = (literal.json() as SearchResponse).results.map((item) => item.id);
+    expect(ids).toEqual([pchelkinId]);
   });
 
   it("filters the tree and search by company", async () => {

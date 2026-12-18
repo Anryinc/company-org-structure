@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { ContactError, normalizeEmail, normalizeTelegram } from "../shared/contacts.js";
 import type { EmployeeDTO, UnitDTO, UnitType } from "../shared/types.js";
 import { HttpError } from "./errors.js";
 import { fold, toLikePattern } from "./fold.js";
@@ -19,6 +20,8 @@ type EmployeeJoinRow = {
   id: string;
   fullName: string;
   position: string;
+  email: string | null;
+  telegram: string | null;
   legalEntity: string;
   unitId: string;
   managerId: string | null;
@@ -54,6 +57,8 @@ SELECT
   e.id AS id,
   e.full_name AS fullName,
   e.position AS position,
+  e.email AS email,
+  e.telegram AS telegram,
   e.legal_entity AS legalEntity,
   e.unit_id AS unitId,
   e.manager_id AS managerId,
@@ -78,6 +83,8 @@ export type UnitPatch = {
 export type EmployeeInput = {
   fullName: string;
   position?: string;
+  email?: string | null;
+  telegram?: string | null;
   legalEntity: string;
   unitId: string;
   managerId?: string | null;
@@ -86,6 +93,8 @@ export type EmployeeInput = {
 export type EmployeePatch = {
   fullName?: string;
   position?: string;
+  email?: string | null;
+  telegram?: string | null;
   legalEntity?: string;
   unitId?: string;
   managerId?: string | null;
@@ -107,7 +116,9 @@ export function searchEmployees(db: Database.Database, query: string, companyId:
   assertCompanyFilter(db, companyId);
   const pattern = toLikePattern(query);
   if (pattern === "%%") return [];
-  return queryEmployees(db, { companyId, pattern, limit: 30 });
+  const withoutAt = fold(query).replace(/^@+/, "");
+  const telegramPattern = withoutAt && withoutAt !== fold(query) ? toLikePattern(withoutAt) : pattern;
+  return queryEmployees(db, { companyId, pattern, telegramPattern, limit: 30 });
 }
 
 export function getEmployee(db: Database.Database, id: string): EmployeeDTO | null {
@@ -200,21 +211,26 @@ export function createEmployee(db: Database.Database, input: EmployeeInput): Emp
   const position = (input.position ?? "").trim();
   const legalEntity = input.legalEntity.trim();
   const managerId = input.managerId ?? null;
+  const contacts = readContacts(input.email, input.telegram);
   assertTeamPlacement(db, input.unitId);
   assertManager(db, null, managerId);
   const now = Date.now();
   const id = randomUUID();
   db.prepare(
     `INSERT INTO employees (
-      id, full_name, name_folded, position, position_folded, legal_entity, legal_entity_folded,
-      unit_id, manager_id, photo_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      id, full_name, name_folded, position, position_folded, email, email_folded, telegram, telegram_folded,
+      legal_entity, legal_entity_folded, unit_id, manager_id, photo_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
   ).run(
     id,
     fullName,
     fold(fullName),
     position,
     fold(position),
+    contacts.email,
+    folded(contacts.email),
+    contacts.telegram,
+    folded(contacts.telegram),
     legalEntity,
     fold(legalEntity),
     input.unitId,
@@ -235,6 +251,10 @@ export function updateEmployee(db: Database.Database, id: string, patch: Employe
   const legalEntity = (patch.legalEntity ?? current.legalEntity).trim();
   const unitId = patch.unitId ?? current.unitId;
   const managerId = patch.managerId !== undefined ? patch.managerId : current.managerId;
+  const contacts = readContacts(
+    patch.email !== undefined ? patch.email : current.email,
+    patch.telegram !== undefined ? patch.telegram : current.telegram,
+  );
   if (!fullName) throw new HttpError(400, "VALIDATION", "Укажите ФИО");
   if (!legalEntity) throw new HttpError(400, "VALIDATION", "Укажите юридическое лицо");
   assertTeamPlacement(db, unitId);
@@ -242,9 +262,25 @@ export function updateEmployee(db: Database.Database, id: string, patch: Employe
   db.prepare(
     `UPDATE employees
      SET full_name = ?, name_folded = ?, position = ?, position_folded = ?,
+         email = ?, email_folded = ?, telegram = ?, telegram_folded = ?,
          legal_entity = ?, legal_entity_folded = ?, unit_id = ?, manager_id = ?, updated_at = ?
      WHERE id = ?`,
-  ).run(fullName, fold(fullName), position, fold(position), legalEntity, fold(legalEntity), unitId, managerId, Date.now(), id);
+  ).run(
+    fullName,
+    fold(fullName),
+    position,
+    fold(position),
+    contacts.email,
+    folded(contacts.email),
+    contacts.telegram,
+    folded(contacts.telegram),
+    legalEntity,
+    fold(legalEntity),
+    unitId,
+    managerId,
+    Date.now(),
+    id,
+  );
   const updated = getEmployee(db, id);
   if (!updated) throw new HttpError(500, "INTERNAL", "Не удалось обновить сотрудника");
   return updated;
@@ -288,7 +324,7 @@ export function employeeHasPhoto(db: Database.Database, photoId: string): boolea
 
 function queryEmployees(
   db: Database.Database,
-  opts: { companyId: string | null; pattern: string | null; limit: number | null },
+  opts: { companyId: string | null; pattern: string | null; telegramPattern?: string | null; limit: number | null },
 ): EmployeeDTO[] {
   const where: string[] = [];
   const params: Array<string | number | null> = [];
@@ -297,18 +333,20 @@ function queryEmployees(
     params.push(opts.companyId);
   }
   if (opts.pattern) {
-    const like = [
-      "e.name_folded LIKE ? ESCAPE '!'",
-      "e.position_folded LIKE ? ESCAPE '!'",
-      "e.legal_entity_folded LIKE ? ESCAPE '!'",
-      "team.name_folded LIKE ? ESCAPE '!'",
-      "division.name_folded LIKE ? ESCAPE '!'",
-      "department.name_folded LIKE ? ESCAPE '!'",
-      "company.name_folded LIKE ? ESCAPE '!'",
-      "IFNULL(m.name_folded, '') LIKE ? ESCAPE '!'",
-    ].join(" OR ");
-    where.push(`(${like})`);
-    for (let i = 0; i < 8; i += 1) params.push(opts.pattern);
+    const columns = [
+      "e.name_folded",
+      "e.position_folded",
+      "e.legal_entity_folded",
+      "IFNULL(e.email_folded, '')",
+      "IFNULL(e.telegram_folded, '')",
+      "team.name_folded",
+      "division.name_folded",
+      "department.name_folded",
+      "company.name_folded",
+      "IFNULL(m.name_folded, '')",
+    ];
+    where.push(`(${columns.map((column) => `${column} LIKE ? ESCAPE '!'`).join(" OR ")})`);
+    for (const column of columns) params.push(column.includes("telegram") ? (opts.telegramPattern ?? opts.pattern) : opts.pattern);
   }
   const sql = `${EMPLOYEE_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY e.name_folded ASC${
     opts.limit ? " LIMIT ?" : ""
@@ -418,11 +456,29 @@ function toUnit(row: UnitRow): UnitDTO {
   };
 }
 
+function readContacts(email: string | null | undefined, telegram: string | null | undefined): {
+  email: string | null;
+  telegram: string | null;
+} {
+  try {
+    return { email: normalizeEmail(email), telegram: normalizeTelegram(telegram) };
+  } catch (err) {
+    if (err instanceof ContactError) throw new HttpError(400, "VALIDATION", err.message);
+    throw err;
+  }
+}
+
+function folded(value: string | null): string | null {
+  return value ? fold(value) : null;
+}
+
 function toEmployee(row: EmployeeJoinRow): EmployeeDTO {
   return {
     id: row.id,
     fullName: row.fullName,
     position: row.position,
+    email: row.email,
+    telegram: row.telegram,
     legalEntity: row.legalEntity,
     unitId: row.unitId,
     managerId: row.managerId,
