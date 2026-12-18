@@ -1,0 +1,115 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { EmployeeDTO, OrgResponse, SearchResponse } from "../src/shared/types.js";
+import { createEmployee, createTestApp, createUnit, destroy, login, type TestApp } from "./helpers.js";
+
+describe("search and company filter", () => {
+  let ctx: TestApp;
+  let alphaId = "";
+  let betaId = "";
+  let pchelkinId = "";
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    const session = await login(ctx.app);
+    const { cookie, csrf } = session;
+    const alpha = await createUnit(ctx.app, cookie, csrf, "company", "Компания Альфа", null);
+    const dept = await createUnit(ctx.app, cookie, csrf, "department", "Департамент связи", alpha.id);
+    const division = await createUnit(ctx.app, cookie, csrf, "division", "Отдел радио", dept.id);
+    const team = await createUnit(ctx.app, cookie, csrf, "team", "Команда эфира", division.id);
+    const lead = await createEmployee(ctx.app, cookie, csrf, {
+      fullName: "Орлов Николай Сергеевич",
+      position: "Генеральный директор",
+      legalEntity: "Компания Альфа",
+      unitId: team.id,
+    });
+    const person = await createEmployee(ctx.app, cookie, csrf, {
+      fullName: "Пчёлкин Артём Олегович",
+      position: "Инженер-программист",
+      legalEntity: "ООО «Кадровый резерв»",
+      unitId: team.id,
+      managerId: lead.id,
+    });
+    const beta = await createUnit(ctx.app, cookie, csrf, "company", "Компания Бета", null);
+    const sales = await createUnit(ctx.app, cookie, csrf, "department", "Департамент продаж", beta.id);
+    const clients = await createUnit(ctx.app, cookie, csrf, "division", "Отдел клиентов", sales.id);
+    const deals = await createUnit(ctx.app, cookie, csrf, "team", "Команда сделок", clients.id);
+    await createEmployee(ctx.app, cookie, csrf, {
+      fullName: "Смирнов Алексей Петрович",
+      position: "Аналитик",
+      legalEntity: "Компания Бета",
+      unitId: deals.id,
+    });
+    alphaId = alpha.id;
+    betaId = beta.id;
+    pchelkinId = person.id;
+  });
+
+  afterAll(async () => {
+    await destroy(ctx);
+  });
+
+  it("finds employees by every card field and folds yo", async () => {
+    const queries = [
+      "пчелкин",
+      "ПЧЁЛКИН",
+      "инженер-программист",
+      "орлов",
+      "эфира",
+      "радио",
+      "связи",
+      "альфа",
+      "кадровый резерв",
+    ];
+    for (const q of queries) {
+      const res = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent(q)}` });
+      expect(res.statusCode).toBe(200);
+      const ids = (res.json() as SearchResponse).results.map((item) => item.id);
+      expect(ids, q).toContain(pchelkinId);
+    }
+  });
+
+  it("does not treat LIKE wildcards as operators", async () => {
+    for (const q of ["%", "_", "' OR 1=1 --"]) {
+      const res = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent(q)}` });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as SearchResponse).results).toEqual([]);
+    }
+  });
+
+  it("filters the tree and search by company", async () => {
+    const org = await ctx.app.inject({ method: "GET", url: `/api/org?companyId=${betaId}` });
+    const tree = org.json() as OrgResponse;
+    expect(tree.units.every((unit) => unit.id === betaId || unit.parentId !== null)).toBe(true);
+    expect(tree.employees.map((employee) => employee.fullName)).toEqual(["Смирнов Алексей Петрович"]);
+    expect(tree.units.some((unit) => unit.name === "Компания Альфа")).toBe(false);
+
+    const search = await ctx.app.inject({
+      method: "GET",
+      url: `/api/search?q=${encodeURIComponent("пчелкин")}&companyId=${betaId}`,
+    });
+    expect((search.json() as SearchResponse).results).toEqual([]);
+
+    const alpha = await ctx.app.inject({
+      method: "GET",
+      url: `/api/search?q=${encodeURIComponent("резерв")}&companyId=${alphaId}`,
+    });
+    const found = (alpha.json() as SearchResponse).results;
+    expect(found).toHaveLength(1);
+    expect(found[0]?.companyId).toBe(alphaId);
+
+    const missing = await ctx.app.inject({
+      method: "GET",
+      url: "/api/org?companyId=00000000-0000-4000-8000-000000000099",
+    });
+    expect(missing.statusCode).toBe(404);
+    const bad = await ctx.app.inject({ method: "GET", url: "/api/search?q=а&companyId=not-a-uuid" });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it("returns the focused employee card from search", async () => {
+    const res = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent("Артём")}` });
+    const employee = (res.json() as SearchResponse).results[0] as EmployeeDTO;
+    expect(employee.managerName).toBe("Орлов Николай Сергеевич");
+    expect(employee.department).toBe("Департамент связи");
+  });
+});
