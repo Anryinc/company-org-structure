@@ -2,7 +2,7 @@ import { configFromEnv } from "../config.js";
 import { openDatabase } from "../db.js";
 import { loadEnvFile } from "../envfile.js";
 import { HttpError } from "../errors.js";
-import { createEmployee, createUnit, updateEmployee } from "../org.js";
+import { addSkill, createEmployee, createUnit, updateEmployee } from "../org.js";
 import { removePhotoFiles } from "../uploads.js";
 import type Database from "better-sqlite3";
 
@@ -155,4 +155,28 @@ function seed(database: Database.Database): void {
   link(popov, vasileva);
   link(zaytseva, vasileva);
   link(orlova, mikhailov);
+
+  const skills: Array<[string, string[]]> = [
+    [orlov, ["стратегия", "переговоры"]],
+    [belova, ["архитектура", "менторство"]],
+    [kim, ["Ceph", "Kubernetes"]],
+    [sokolova, ["интерфейсы", "доступность"]],
+    [egorov, ["Python", "Ceph"]],
+    [morozova, ["TypeScript", "тестирование"]],
+    [volkov, ["Go", "наблюдаемость"]],
+    [pchelkin, ["Python", "Ceph"]],
+    [kuznetsova, ["качество", "автотесты"]],
+    [lebedev, ["тестирование"]],
+    [novikova, ["найм", "переговоры"]],
+    [fedorova, ["найм", "собеседования"]],
+    [smirnov, ["переговоры", "стратегия"]],
+    [vasileva, ["консалтинг", "переговоры"]],
+    [popov, ["финансы", "аналитика"]],
+    [zaytseva, ["финансы", "презентации"]],
+    [mikhailov, ["поддержка", "диагностика"]],
+    [orlova, ["поддержка"]],
+  ];
+  for (const [employeeId, labels] of skills) {
+    for (const label of labels) addSkill(database, employeeId, label);
+  }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AuditEntryDTO, EmployeeDTO, OrgResponse, SearchResponse, SessionResponse, UnitDTO, UnitType } from "../shared/types.js";
+import type { AuditEntryDTO, EmployeeDTO, OrgResponse, SearchHitDTO, SearchResponse, SessionResponse, UnitDTO, UnitType } from "../shared/types.js";
 import { ApiError, api, setCsrf } from "./api.js";
 import { AuditList, ConfirmDialog, EmployeeCard, EmployeeForm, LoginModal, PasswordModal, UnitForm } from "./components/Panels.js";
 import { OrgChart } from "./components/OrgChart.js";
@@ -41,7 +41,8 @@ export function App() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<EmployeeDTO[]>([]);
+  const [searchSkills, setSearchSkills] = useState(false);
+  const [results, setResults] = useState<SearchHitDTO[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
@@ -94,6 +95,7 @@ export function App() {
     const handle = window.setTimeout(() => {
       const params = new URLSearchParams({ q: text });
       if (companyId) params.set("companyId", companyId);
+      if (searchSkills) params.set("skills", "1");
       api<SearchResponse>(`/api/search?${params.toString()}`)
         .then((data) => {
           setResults(data.results);
@@ -107,7 +109,7 @@ export function App() {
         .finally(() => setSearching(false));
     }, 200);
     return () => window.clearTimeout(handle);
-  }, [query, companyId]);
+  }, [query, companyId, searchSkills]);
 
   useEffect(() => {
     if (panel?.kind !== "audit") return;
@@ -327,33 +329,44 @@ export function App() {
           <label className="sr" htmlFor="employee-search">
             Поиск сотрудника
           </label>
-          <input
-            id="employee-search"
-            ref={searchRef}
-            data-testid="search-input"
-            role="combobox"
-            aria-expanded={searchOpen}
-            aria-controls="search-results"
-            aria-autocomplete="list"
-            placeholder="ФИО, должность, почта, Telegram, отдел, компания"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onFocus={() => {
-              if (results.length > 0) setSearchOpen(true);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setActiveResult((index) => Math.min(results.length - 1, index + 1));
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                setActiveResult((index) => Math.max(0, index - 1));
-              } else if (event.key === "Enter" && searchOpen && results[activeResult]) {
-                event.preventDefault();
-                focusEmployee(results[activeResult]);
-              }
-            }}
-          />
+          <div className="search-row">
+            <input
+              id="employee-search"
+              ref={searchRef}
+              data-testid="search-input"
+              role="combobox"
+              aria-expanded={searchOpen}
+              aria-controls="search-results"
+              aria-autocomplete="list"
+              placeholder={searchSkills ? "Навык или сильная сторона" : "ФИО, должность, почта, Telegram, отдел, компания"}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onFocus={() => {
+                if (results.length > 0) setSearchOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setActiveResult((index) => Math.min(results.length - 1, index + 1));
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setActiveResult((index) => Math.max(0, index - 1));
+                } else if (event.key === "Enter" && searchOpen && results[activeResult]) {
+                  event.preventDefault();
+                  focusEmployee(results[activeResult]);
+                }
+              }}
+            />
+            <label className="skill-toggle">
+              <input
+                type="checkbox"
+                data-testid="search-skills"
+                checked={searchSkills}
+                onChange={(event) => setSearchSkills(event.target.checked)}
+              />
+              Искать по навыкам
+            </label>
+          </div>
           {searchOpen ? (
             <ul id="search-results" role="listbox" className="search-results">
               {searching ? <li className="muted">Ищем…</li> : null}
@@ -362,7 +375,11 @@ export function App() {
                 <li key={item.id} id={`search-opt-${index}`} role="option" aria-selected={index === activeResult}>
                   <button type="button" onMouseEnter={() => setActiveResult(index)} onClick={() => focusEmployee(item)}>
                     <strong>{item.fullName}</strong>
-                    <span>{[item.position, item.team, item.department, item.company].filter(Boolean).join(" · ")}</span>
+                    {searchSkills ? (
+                      <span className="matched-skills">{item.matchedSkills.join(", ")}</span>
+                    ) : (
+                      <span>{[item.position, item.team, item.department, item.company].filter(Boolean).join(" · ")}</span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -493,6 +510,9 @@ export function App() {
             }}
             onEdit={() => setPanel({ kind: "employee-form", mode: "edit", id: selected.id })}
             onDelete={() => askDeleteEmployee(selected)}
+            onChanged={(employee) => {
+              setEmployees((prev) => prev.map((item) => (item.id === employee.id ? employee : item)));
+            }}
           />
         ) : null}
         {panel?.kind === "employee-form" ? (
@@ -504,6 +524,9 @@ export function App() {
             presetUnitId={panel.mode === "create" ? panel.unitId : undefined}
             onCancel={() => setPanel(null)}
             onSubmit={(draft) => saveEmployee(panel.mode, panel.mode === "edit" ? panel.id : null, draft)}
+            onChanged={(employee) => {
+              setEmployees((prev) => prev.map((item) => (item.id === employee.id ? employee : item)));
+            }}
           />
         ) : null}
         {panel?.kind === "unit-form" ? (

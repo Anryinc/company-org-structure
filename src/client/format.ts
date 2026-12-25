@@ -45,6 +45,10 @@ export const ACTION_LABEL: Record<string, string> = {
   "employee.delete": "Удаление сотрудника",
   "employee.photo": "Обновление фото",
   "employee.photo_delete": "Удаление фото",
+  "skill.add": "Добавление навыка",
+  "skill.update": "Изменение навыка",
+  "skill.delete": "Удаление навыка",
+  "skill.add.rate_limited": "Блокировка навыков",
 };
 
 export function initials(name: string): string {

@@ -20,6 +20,8 @@ export type AppConfig = {
   loginMaxAttempts: number;
   loginMaxPerLogin: number;
   loginWindowMs: number;
+  skillMaxAttempts: number;
+  skillWindowMs: number;
   scrypt: ScryptParams;
   serveStatic: boolean;
   staticDir: string;
@@ -55,6 +57,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
     loginMaxAttempts: intFrom(env.LOGIN_MAX_ATTEMPTS, 5, 3, 50),
     loginMaxPerLogin: intFrom(env.LOGIN_MAX_PER_ACCOUNT, 10, 3, 100),
     loginWindowMs: intFrom(env.LOGIN_WINDOW_MINUTES, 15, 1, 1440) * 60 * 1000,
+    skillMaxAttempts: intFrom(env.SKILL_MAX_ATTEMPTS, 12, 3, 100),
+    skillWindowMs: intFrom(env.SKILL_WINDOW_MINUTES, 15, 1, 1440) * 60 * 1000,
     scrypt: { N, r: 8, p: 1 },
     serveStatic: isProd,
     staticDir: env.STATIC_DIR?.trim() || "dist/client",

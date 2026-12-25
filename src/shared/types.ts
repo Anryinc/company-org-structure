@@ -10,12 +10,18 @@ export type UnitDTO = {
   updatedAt: string;
 };
 
+export type SkillDTO = {
+  id: string;
+  label: string;
+};
+
 export type EmployeeDTO = {
   id: string;
   fullName: string;
   position: string;
   email: string | null;
   telegram: string | null;
+  skills: SkillDTO[];
   legalEntity: string;
   unitId: string;
   managerId: string | null;
@@ -35,8 +41,12 @@ export type OrgResponse = {
   employees: EmployeeDTO[];
 };
 
+export type SearchHitDTO = EmployeeDTO & {
+  matchedSkills: string[];
+};
+
 export type SearchResponse = {
-  results: EmployeeDTO[];
+  results: SearchHitDTO[];
 };
 
 export type UserDTO = {

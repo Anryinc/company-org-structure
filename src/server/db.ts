@@ -115,6 +115,30 @@ export function migrate(db: Database.Database): void {
     });
     apply();
   }
+  if (!hasVersion(db, 3)) {
+    const apply = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS employee_skills (
+          id TEXT PRIMARY KEY,
+          employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+          label TEXT NOT NULL,
+          label_folded TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (employee_id, label_folded)
+        );
+        CREATE INDEX IF NOT EXISTS idx_skills_employee ON employee_skills(employee_id);
+        CREATE INDEX IF NOT EXISTS idx_skills_folded ON employee_skills(label_folded);
+        CREATE TABLE IF NOT EXISTS skill_attempts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ip TEXT NOT NULL,
+          attempted_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_skill_attempts ON skill_attempts(ip, attempted_at);
+      `);
+      markVersion(db, 3);
+    });
+    apply();
+  }
 }
 
 function hasVersion(db: Database.Database, version: number): boolean {

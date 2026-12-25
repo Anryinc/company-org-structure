@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { ContactError, normalizeEmail, normalizeTelegram } from "../shared/contacts.js";
-import type { EmployeeDTO, UnitDTO, UnitType } from "../shared/types.js";
+import { SKILL_MAX_PER_EMPLOYEE, SkillError, normalizeSkillLabel } from "../shared/skills.js";
+import type { EmployeeDTO, SearchHitDTO, SkillDTO, UnitDTO, UnitType } from "../shared/types.js";
 import { HttpError } from "./errors.js";
 import { fold, toLikePattern } from "./fold.js";
 
@@ -112,18 +113,35 @@ export function listOrg(db: Database.Database, companyId: string | null): { unit
   };
 }
 
-export function searchEmployees(db: Database.Database, query: string, companyId: string | null): EmployeeDTO[] {
+export function searchEmployees(
+  db: Database.Database,
+  query: string,
+  companyId: string | null,
+  skillsOnly = false,
+): SearchHitDTO[] {
   assertCompanyFilter(db, companyId);
   const pattern = toLikePattern(query);
   if (pattern === "%%") return [];
+  if (skillsOnly) {
+    const employees = queryEmployees(db, { companyId, pattern: null, skillPattern: pattern, limit: 30 });
+    const needle = fold(query);
+    return employees.map((employee) => ({
+      ...employee,
+      matchedSkills: employee.skills.filter((skill) => fold(skill.label).includes(needle)).map((skill) => skill.label),
+    }));
+  }
   const withoutAt = fold(query).replace(/^@+/, "");
   const telegramPattern = withoutAt && withoutAt !== fold(query) ? toLikePattern(withoutAt) : pattern;
-  return queryEmployees(db, { companyId, pattern, telegramPattern, limit: 30 });
+  return queryEmployees(db, { companyId, pattern, telegramPattern, limit: 30 }).map((employee) => ({
+    ...employee,
+    matchedSkills: [],
+  }));
 }
 
 export function getEmployee(db: Database.Database, id: string): EmployeeDTO | null {
   const row = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id) as EmployeeJoinRow | undefined;
-  return row ? toEmployee(row) : null;
+  if (!row) return null;
+  return attachSkills(db, [toEmployee(row)])[0] ?? null;
 }
 
 export function createUnit(
@@ -322,9 +340,80 @@ export function employeeHasPhoto(db: Database.Database, photoId: string): boolea
   return Boolean(row);
 }
 
+export function addSkill(db: Database.Database, employeeId: string, rawLabel: string): SkillDTO {
+  if (!getEmployee(db, employeeId)) throw new HttpError(404, "NOT_FOUND", "Сотрудник не найден");
+  const label = readSkillLabel(rawLabel);
+  const folded = fold(label);
+  const insert = db.transaction(() => {
+    const count = db.prepare("SELECT COUNT(*) AS c FROM employee_skills WHERE employee_id = ?").get(employeeId) as {
+      c: number;
+    };
+    if (count.c >= SKILL_MAX_PER_EMPLOYEE) {
+      throw new HttpError(409, "SKILL_LIMIT", "У сотрудника уже 30 навыков");
+    }
+    const duplicate = db
+      .prepare("SELECT id FROM employee_skills WHERE employee_id = ? AND label_folded = ?")
+      .get(employeeId, folded) as { id: string } | undefined;
+    if (duplicate) throw new HttpError(409, "DUPLICATE", "Такой навык уже есть");
+    const id = randomUUID();
+    db.prepare(
+      "INSERT INTO employee_skills (id, employee_id, label, label_folded, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(id, employeeId, label, folded, Date.now());
+    return { id, label };
+  });
+  return insert();
+}
+
+export function updateSkill(db: Database.Database, employeeId: string, skillId: string, rawLabel: string): SkillDTO {
+  const current = db
+    .prepare("SELECT id, label FROM employee_skills WHERE id = ? AND employee_id = ?")
+    .get(skillId, employeeId) as { id: string; label: string } | undefined;
+  if (!current) throw new HttpError(404, "NOT_FOUND", "Навык не найден");
+  const label = readSkillLabel(rawLabel);
+  const folded = fold(label);
+  const duplicate = db
+    .prepare("SELECT id FROM employee_skills WHERE employee_id = ? AND label_folded = ? AND id <> ?")
+    .get(employeeId, folded, skillId) as { id: string } | undefined;
+  if (duplicate) throw new HttpError(409, "DUPLICATE", "Такой навык уже есть");
+  db.prepare("UPDATE employee_skills SET label = ?, label_folded = ? WHERE id = ?").run(label, folded, skillId);
+  return { id: skillId, label };
+}
+
+export function deleteSkill(db: Database.Database, employeeId: string, skillId: string): void {
+  const result = db.prepare("DELETE FROM employee_skills WHERE id = ? AND employee_id = ?").run(skillId, employeeId);
+  if (result.changes === 0) throw new HttpError(404, "NOT_FOUND", "Навык не найден");
+}
+
+export function skillRateStatus(
+  db: Database.Database,
+  ip: string,
+  config: { skillMaxAttempts: number; skillWindowMs: number },
+  now = Date.now(),
+): { limited: false } | { limited: true; retryAfter: number } {
+  const since = now - config.skillWindowMs;
+  db.prepare("DELETE FROM skill_attempts WHERE attempted_at < ?").run(since);
+  const row = db
+    .prepare("SELECT COUNT(*) AS c, MIN(attempted_at) AS oldest FROM skill_attempts WHERE ip = ? AND attempted_at >= ?")
+    .get(ip.slice(0, 64), since) as { c: number; oldest: number | null };
+  if (row.c < config.skillMaxAttempts) return { limited: false };
+  const retryAfter =
+    row.oldest === null ? Math.max(1, Math.ceil(config.skillWindowMs / 1000)) : Math.max(1, Math.ceil((row.oldest + config.skillWindowMs - now) / 1000));
+  return { limited: true, retryAfter };
+}
+
+export function recordSkillAttempt(db: Database.Database, ip: string, now = Date.now()): void {
+  db.prepare("INSERT INTO skill_attempts (ip, attempted_at) VALUES (?, ?)").run(ip.slice(0, 64), now);
+}
+
 function queryEmployees(
   db: Database.Database,
-  opts: { companyId: string | null; pattern: string | null; telegramPattern?: string | null; limit: number | null },
+  opts: {
+    companyId: string | null;
+    pattern: string | null;
+    telegramPattern?: string | null;
+    skillPattern?: string | null;
+    limit: number | null;
+  },
 ): EmployeeDTO[] {
   const where: string[] = [];
   const params: Array<string | number | null> = [];
@@ -348,12 +437,18 @@ function queryEmployees(
     where.push(`(${columns.map((column) => `${column} LIKE ? ESCAPE '!'`).join(" OR ")})`);
     for (const column of columns) params.push(column.includes("telegram") ? (opts.telegramPattern ?? opts.pattern) : opts.pattern);
   }
+  if (opts.skillPattern) {
+    where.push(
+      "EXISTS (SELECT 1 FROM employee_skills s WHERE s.employee_id = e.id AND s.label_folded LIKE ? ESCAPE '!')",
+    );
+    params.push(opts.skillPattern);
+  }
   const sql = `${EMPLOYEE_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY e.name_folded ASC${
     opts.limit ? " LIMIT ?" : ""
   }`;
   if (opts.limit) params.push(opts.limit);
   const rows = db.prepare(sql).all(...params) as EmployeeJoinRow[];
-  return rows.map(toEmployee);
+  return attachSkills(db, rows.map(toEmployee));
 }
 
 function assertCompanyFilter(db: Database.Database, companyId: string | null): void {
@@ -472,6 +567,33 @@ function folded(value: string | null): string | null {
   return value ? fold(value) : null;
 }
 
+function readSkillLabel(raw: string): string {
+  try {
+    return normalizeSkillLabel(raw);
+  } catch (err) {
+    if (err instanceof SkillError) throw new HttpError(400, "VALIDATION", err.message);
+    throw err;
+  }
+}
+
+function attachSkills(db: Database.Database, employees: EmployeeDTO[]): EmployeeDTO[] {
+  if (employees.length === 0) return employees;
+  const marks = employees.map(() => "?").join(",");
+  const rows = db
+    .prepare(
+      `SELECT id, employee_id AS employeeId, label FROM employee_skills
+       WHERE employee_id IN (${marks}) ORDER BY label_folded ASC`,
+    )
+    .all(...employees.map((employee) => employee.id)) as Array<{ id: string; employeeId: string; label: string }>;
+  const grouped = new Map<string, SkillDTO[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.employeeId) ?? [];
+    list.push({ id: row.id, label: row.label });
+    grouped.set(row.employeeId, list);
+  }
+  return employees.map((employee) => ({ ...employee, skills: grouped.get(employee.id) ?? [] }));
+}
+
 function toEmployee(row: EmployeeJoinRow): EmployeeDTO {
   return {
     id: row.id,
@@ -489,6 +611,7 @@ function toEmployee(row: EmployeeJoinRow): EmployeeDTO {
     department: row.department,
     company: row.company,
     companyId: row.companyId,
+    skills: [],
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };

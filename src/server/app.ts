@@ -22,17 +22,22 @@ import {
   sessionMaxAge,
 } from "./http.js";
 import {
+  addSkill,
   clearEmployeePhoto,
   createEmployee,
   createUnit,
   deleteEmployee,
+  deleteSkill,
   deleteUnit,
   employeeHasPhoto,
   getEmployee,
   listOrg,
+  recordSkillAttempt,
   searchEmployees,
   setEmployeePhoto,
+  skillRateStatus,
   updateEmployee,
+  updateSkill,
   updateUnit,
 } from "./org.js";
 import { hashPassword, verifyPassword, assertPasswordPolicy } from "./passwords.js";
@@ -58,6 +63,7 @@ import {
   parseUuid,
   passwordChangeSchema,
   queryValue,
+  skillSchema,
   updateEmployeeSchema,
   updateUnitSchema,
 } from "./validate.js";
@@ -235,7 +241,89 @@ export async function buildApp(overrides: Partial<AppConfig> = {}): Promise<Buil
     const query = (req.query ?? {}) as Record<string, unknown>;
     const q = (queryValue(query.q) ?? "").trim();
     if (q.length > 100) throw new HttpError(400, "VALIDATION", "Слишком длинный запрос");
-    return { results: q ? searchEmployees(db, q, readCompanyId(req)) : [] };
+    const skillsRaw = queryValue(query.skills);
+    if (skillsRaw !== undefined && skillsRaw !== "0" && skillsRaw !== "1") {
+      throw new HttpError(400, "VALIDATION", "Некорректный режим поиска");
+    }
+    return { results: q ? searchEmployees(db, q, readCompanyId(req), skillsRaw === "1") : [] };
+  });
+
+  app.post("/api/employees/:id/skills", async (req, reply) => {
+    assertSameOrigin(req, config);
+    assertDoubleSubmit(req);
+    const id = parseUuid((req.params as { id?: string }).id, "Некорректный идентификатор сотрудника");
+    const ip = clientIp(req);
+    const rate = skillRateStatus(db, ip, config);
+    if (rate.limited) {
+      writeAudit(db, {
+        actorId: null,
+        actorLogin: null,
+        action: "skill.add.rate_limited",
+        entityType: "employee",
+        entityId: id,
+        ip,
+        meta: { reason: "rate_limited" },
+      });
+      return reply
+        .code(429)
+        .header("retry-after", String(rate.retryAfter))
+        .send({ error: "RATE_LIMITED", message: "Слишком много добавлений навыков. Повторите позже." });
+    }
+    recordSkillAttempt(db, ip);
+    const body = parseBody(skillSchema, req.body);
+    const skill = addSkill(db, id, body.label);
+    const session = readSession(db, readCookie(req, "sid"), config);
+    writeAudit(db, {
+      actorId: session?.user_id ?? null,
+      actorLogin: session?.login ?? null,
+      action: "skill.add",
+      entityType: "skill",
+      entityId: skill.id,
+      ip,
+      meta: { employeeId: id, label: skill.label },
+    });
+    const employee = getEmployee(db, id);
+    if (!employee) throw new HttpError(404, "NOT_FOUND", "Сотрудник не найден");
+    return employee;
+  });
+
+  app.patch("/api/employees/:id/skills/:skillId", async (req) => {
+    const session = requireAdmin(req, true);
+    const id = parseUuid((req.params as { id?: string }).id, "Некорректный идентификатор сотрудника");
+    const skillId = parseUuid((req.params as { skillId?: string }).skillId, "Некорректный идентификатор навыка");
+    const body = parseBody(skillSchema, req.body);
+    const skill = updateSkill(db, id, skillId, body.label);
+    writeAudit(db, {
+      actorId: session.user_id,
+      actorLogin: session.login,
+      action: "skill.update",
+      entityType: "skill",
+      entityId: skill.id,
+      ip: clientIp(req),
+      meta: { employeeId: id, label: skill.label },
+    });
+    const employee = getEmployee(db, id);
+    if (!employee) throw new HttpError(404, "NOT_FOUND", "Сотрудник не найден");
+    return employee;
+  });
+
+  app.delete("/api/employees/:id/skills/:skillId", async (req) => {
+    const session = requireAdmin(req, true);
+    const id = parseUuid((req.params as { id?: string }).id, "Некорректный идентификатор сотрудника");
+    const skillId = parseUuid((req.params as { skillId?: string }).skillId, "Некорректный идентификатор навыка");
+    deleteSkill(db, id, skillId);
+    writeAudit(db, {
+      actorId: session.user_id,
+      actorLogin: session.login,
+      action: "skill.delete",
+      entityType: "skill",
+      entityId: skillId,
+      ip: clientIp(req),
+      meta: { employeeId: id },
+    });
+    const employee = getEmployee(db, id);
+    if (!employee) throw new HttpError(404, "NOT_FOUND", "Сотрудник не найден");
+    return employee;
   });
 
   app.get("/api/employees/:id", async (req) => {

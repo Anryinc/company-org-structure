@@ -58,6 +58,12 @@ export const updateEmployeeSchema = z
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: "Нет изменений" });
 
+export const skillSchema = z
+  .object({
+    label: z.string().max(200, "Навык слишком длинный"),
+  })
+  .strict();
+
 export const passwordChangeSchema = z
   .object({
     currentPassword: z.string().min(1).max(200),

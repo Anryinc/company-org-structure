@@ -72,6 +72,7 @@ describe("employee CRUD", () => {
     expect(body.legalEntity).toBe("ООО «Кадровый резерв»");
     expect(body.email).toBeNull();
     expect(body.telegram).toBeNull();
+    expect(body.skills).toEqual([]);
     expect(card.body).not.toContain("name_folded");
     expect(card.body).not.toContain("email_folded");
 

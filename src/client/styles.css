@@ -106,6 +106,65 @@ h2 { font-size: 1.35rem; line-height: 1.25; }
 
 .search { position: relative; }
 
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-row input[type="search"],
+.search-row #employee-search { flex: 1; min-width: 0; }
+
+.skill-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+
+.search .skill-toggle input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.matched-skills { color: var(--teal); font-weight: 650; }
+
+.skills { margin-top: 18px; }
+
+.skills h3 { margin: 0 0 8px; font-size: 0.95rem; }
+
+.skill-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skill-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  font-size: 0.86rem;
+}
+
+.skill-chip .text-btn { padding: 0; font-size: 0.78rem; }
+
+.skill-add, .skill-edit { display: flex; gap: 8px; align-items: center; }
+
+.skill-add input, .skill-edit input { flex: 1; min-width: 0; }
+
 .search input, .drawer input, .drawer select, .modal input {
   width: 100%;
   border: 1px solid var(--line);
@@ -525,6 +584,7 @@ button.danger { color: var(--danger); }
 }
 
 @media (max-width: 720px) {
+  .search-row { flex-wrap: wrap; }
   html, body, #root, .app { height: 100%; overflow: hidden; }
   .topbar, .toolbar { padding-left: 12px; padding-right: 12px; }
   .depth, .chips { width: 100%; max-width: 100%; }

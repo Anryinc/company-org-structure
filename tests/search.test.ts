@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { EmployeeDTO, OrgResponse, SearchResponse } from "../src/shared/types.js";
-import { createEmployee, createTestApp, createUnit, destroy, login, type TestApp } from "./helpers.js";
+import { createEmployee, createTestApp, createUnit, destroy, fetchCsrf, login, type TestApp } from "./helpers.js";
 
 describe("search and company filter", () => {
   let ctx: TestApp;
@@ -44,6 +44,33 @@ describe("search and company filter", () => {
     alphaId = alpha.id;
     betaId = beta.id;
     pchelkinId = person.id;
+    const token = await fetchCsrf(ctx.app);
+    const skilled = await ctx.app.inject({
+      method: "POST",
+      url: `/api/employees/${person.id}/skills`,
+      headers: {
+        origin: "http://localhost:3000",
+        host: "localhost:3000",
+        cookie: token.cookie,
+        "x-csrf-token": token.token,
+        "content-type": "application/json",
+      },
+      payload: { label: "Ceph" },
+    });
+    if (skilled.statusCode !== 200) throw new Error(skilled.body);
+    const hired = await ctx.app.inject({
+      method: "POST",
+      url: `/api/employees/${person.id}/skills`,
+      headers: {
+        origin: "http://localhost:3000",
+        host: "localhost:3000",
+        cookie: token.cookie,
+        "x-csrf-token": token.token,
+        "content-type": "application/json",
+      },
+      payload: { label: "найм" },
+    });
+    if (hired.statusCode !== 200) throw new Error(hired.body);
   });
 
   afterAll(async () => {
@@ -90,6 +117,37 @@ describe("search and company filter", () => {
     const literal = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent("_")}` });
     const ids = (literal.json() as SearchResponse).results.map((item) => item.id);
     expect(ids).toEqual([pchelkinId]);
+  });
+
+  it("searches base fields or skills, but not both at once", async () => {
+    const byName = await ctx.app.inject({ method: "GET", url: `/api/search?q=${encodeURIComponent("пчелкин")}` });
+    expect((byName.json() as SearchResponse).results.map((item) => item.id)).toContain(pchelkinId);
+
+    const skillAsName = await ctx.app.inject({ method: "GET", url: "/api/search?q=ceph" });
+    expect((skillAsName.json() as SearchResponse).results.map((item) => item.id)).not.toContain(pchelkinId);
+
+    const bySkill = await ctx.app.inject({ method: "GET", url: "/api/search?q=ceph&skills=1" });
+    const hit = (bySkill.json() as SearchResponse).results.find((item) => item.id === pchelkinId);
+    expect(hit?.matchedSkills).toEqual(["Ceph"]);
+
+    const nameAsSkill = await ctx.app.inject({
+      method: "GET",
+      url: `/api/search?q=${encodeURIComponent("пчелкин")}&skills=1`,
+    });
+    expect((nameAsSkill.json() as SearchResponse).results).toEqual([]);
+
+    const otherCompany = await ctx.app.inject({
+      method: "GET",
+      url: `/api/search?q=ceph&skills=1&companyId=${betaId}`,
+    });
+    expect((otherCompany.json() as SearchResponse).results).toEqual([]);
+
+    const sameCompany = await ctx.app.inject({
+      method: "GET",
+      url: `/api/search?q=${encodeURIComponent("найм")}&skills=1&companyId=${alphaId}`,
+    });
+    const hiredHit = (sameCompany.json() as SearchResponse).results.find((item) => item.id === pchelkinId);
+    expect(hiredHit?.matchedSkills).toEqual(["найм"]);
   });
 
   it("filters the tree and search by company", async () => {

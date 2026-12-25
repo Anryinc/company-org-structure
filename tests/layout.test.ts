@@ -20,6 +20,7 @@ function employee(id: string, fullName: string, unitId: string, companyId: strin
     managerId: null,
     managerName: null,
     photoId: null,
+    skills: [],
     team: "Команда",
     division: "Отдел",
     department: "Департамент",

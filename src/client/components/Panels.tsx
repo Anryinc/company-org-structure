@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ContactError, mailtoHref, normalizeEmail, normalizeTelegram, telegramHref } from "../../shared/contacts.js";
+import { SkillError, normalizeSkillLabel } from "../../shared/skills.js";
 import type { AuditEntryDTO, EmployeeDTO, UnitDTO, UnitType } from "../../shared/types.js";
+import { api } from "../api.js";
 import { ACTION_LABEL, ADD_LABEL, PARENT_TYPE, UNIT_LABEL, ancestry, formatWhen } from "../format.js";
 import { Avatar } from "./OrgChart.js";
 
@@ -25,6 +27,7 @@ export function EmployeeCard({
   onManager,
   onEdit,
   onDelete,
+  onChanged,
 }: {
   employee: EmployeeDTO;
   admin: boolean;
@@ -32,6 +35,7 @@ export function EmployeeCard({
   onManager: (id: string) => void;
   onEdit: () => void;
   onDelete: () => void;
+  onChanged: (employee: EmployeeDTO) => void;
 }) {
   return (
     <section className="drawer" role="dialog" aria-labelledby="employee-title" data-testid="employee-card">
@@ -94,6 +98,7 @@ export function EmployeeCard({
           <dd>{employee.company}</dd>
         </div>
       </dl>
+      <SkillEditor employee={employee} admin={admin} onChanged={onChanged} />
       {admin ? (
         <div className="drawer-actions">
           <button type="button" className="primary" onClick={onEdit}>
@@ -103,6 +108,162 @@ export function EmployeeCard({
             Удалить
           </button>
         </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SkillEditor({
+  employee,
+  admin,
+  onChanged,
+}: {
+  employee: EmployeeDTO;
+  admin: boolean;
+  onChanged: (employee: EmployeeDTO) => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    let normalized: string;
+    try {
+      normalized = normalizeSkillLabel(label);
+    } catch (err) {
+      setError(err instanceof SkillError ? err.message : "Проверьте навык");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills`, {
+        method: "POST",
+        body: JSON.stringify({ label: normalized }),
+      });
+      onChanged(updated);
+      setLabel("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось добавить навык");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEdit(skillId: string) {
+    let normalized: string;
+    try {
+      normalized = normalizeSkillLabel(editLabel);
+    } catch (err) {
+      setError(err instanceof SkillError ? err.message : "Проверьте навык");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills/${skillId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label: normalized }),
+      });
+      onChanged(updated);
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось изменить навык");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(skillId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills/${skillId}`, {
+        method: "DELETE",
+        body: JSON.stringify({}),
+      });
+      onChanged(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось удалить навык");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="skills" aria-labelledby="skills-title">
+      <h3 id="skills-title">Сильные стороны и навыки</h3>
+      {employee.skills.length === 0 ? <p className="muted">Пока не указаны</p> : null}
+      <ul className="skill-list">
+        {employee.skills.map((skill) => (
+          <li key={skill.id} className="skill-chip">
+            {admin && editingId === skill.id ? (
+              <form
+                className="skill-edit"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveEdit(skill.id);
+                }}
+              >
+                <input
+                  value={editLabel}
+                  onChange={(event) => setEditLabel(event.target.value)}
+                  maxLength={50}
+                  aria-label={`Новое название: ${skill.label}`}
+                />
+                <button type="submit" disabled={busy}>
+                  Сохранить
+                </button>
+              </form>
+            ) : (
+              <>
+                <span>{skill.label}</span>
+                {admin ? (
+                  <>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => {
+                        setEditingId(skill.id);
+                        setEditLabel(skill.label);
+                      }}
+                    >
+                      Изменить
+                    </button>
+                    <button type="button" className="text-btn" disabled={busy} onClick={() => void remove(skill.id)}>
+                      Удалить
+                    </button>
+                  </>
+                ) : null}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      <form className="skill-add" onSubmit={(event) => void add(event)}>
+        <label className="sr" htmlFor="skill-label">
+          Новый навык
+        </label>
+        <input
+          id="skill-label"
+          data-testid="skill-input"
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+          maxLength={50}
+          placeholder="Например, Ceph или найм"
+          autoComplete="off"
+        />
+        <button type="submit" className="primary" data-testid="skill-add" disabled={busy}>
+          Добавить
+        </button>
+      </form>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
       ) : null}
     </section>
   );
@@ -133,6 +294,7 @@ export function EmployeeForm({
   presetUnitId,
   onCancel,
   onSubmit,
+  onChanged,
 }: {
   mode: "create" | "edit";
   employee?: EmployeeDTO;
@@ -141,6 +303,7 @@ export function EmployeeForm({
   presetUnitId?: string;
   onCancel: () => void;
   onSubmit: (draft: EmployeeDraft) => Promise<void>;
+  onChanged?: (employee: EmployeeDTO) => void;
 }) {
   const teams = units.filter((unit) => unit.type === "team");
   const [fullName, setFullName] = useState(employee?.fullName ?? "");
@@ -234,6 +397,7 @@ export function EmployeeForm({
         </button>
       </header>
       <h2>{mode === "create" ? "Добавить сотрудника" : fullName || "Сотрудник"}</h2>
+      {mode === "edit" && employee && onChanged ? <SkillEditor employee={employee} admin onChanged={onChanged} /> : null}
       <label>
         ФИО
         <input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={200} required />

@@ -58,7 +58,13 @@ describe("employee contact columns", () => {
     const versions = upgraded.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as Array<{
       version: number;
     }>;
-    expect(versions.map((item) => item.version)).toEqual([1, 2]);
+    expect(versions.map((item) => item.version)).toEqual([1, 2, 3]);
+    const skillTable = upgraded
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'employee_skills'")
+      .get() as { name: string } | undefined;
+    expect(skillTable?.name).toBe("employee_skills");
+    const stillThere = upgraded.prepare("SELECT full_name FROM employees WHERE id = 'e1'").get() as { full_name: string };
+    expect(stillThere.full_name).toBe("Орлов Николай");
     upgraded.close();
   });
 
