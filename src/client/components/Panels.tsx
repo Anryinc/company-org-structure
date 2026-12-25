@@ -128,8 +128,7 @@ function SkillEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function add(event: FormEvent) {
-    event.preventDefault();
+  async function add() {
     let normalized: string;
     try {
       normalized = normalizeSkillLabel(label);
@@ -201,23 +200,24 @@ function SkillEditor({
         {employee.skills.map((skill) => (
           <li key={skill.id} className="skill-chip">
             {admin && editingId === skill.id ? (
-              <form
-                className="skill-edit"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void saveEdit(skill.id);
-                }}
-              >
+              <div className="skill-edit">
                 <input
                   value={editLabel}
                   onChange={(event) => setEditLabel(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void saveEdit(skill.id);
+                    }
+                  }}
                   maxLength={50}
                   aria-label={`Новое название: ${skill.label}`}
                 />
-                <button type="submit" disabled={busy}>
+                <button type="button" disabled={busy} onClick={() => void saveEdit(skill.id)}>
                   Сохранить
                 </button>
-              </form>
+              </div>
             ) : (
               <>
                 <span>{skill.label}</span>
@@ -243,28 +243,35 @@ function SkillEditor({
           </li>
         ))}
       </ul>
-      <form className="skill-add" onSubmit={(event) => void add(event)}>
-        <label className="sr" htmlFor="skill-label">
-          Новый навык
-        </label>
-        <input
-          id="skill-label"
-          data-testid="skill-input"
-          value={label}
-          onChange={(event) => setLabel(event.target.value)}
-          maxLength={50}
-          placeholder="Например, Ceph или найм"
-          autoComplete="off"
-        />
-        <button type="submit" className="primary" data-testid="skill-add" disabled={busy}>
-          Добавить
-        </button>
-      </form>
       {error ? (
         <p className="form-error" role="alert">
           {error}
         </p>
       ) : null}
+      <div className="skill-add">
+        <label className="sr" htmlFor={`skill-label-${employee.id}`}>
+          Новый навык
+        </label>
+        <input
+          id={`skill-label-${employee.id}`}
+          data-testid="skill-input"
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              void add();
+            }
+          }}
+          maxLength={50}
+          placeholder="Например, Ceph или найм"
+          autoComplete="off"
+        />
+        <button type="button" className="primary" data-testid="skill-add" disabled={busy} onClick={() => void add()}>
+          Добавить
+        </button>
+      </div>
     </section>
   );
 }

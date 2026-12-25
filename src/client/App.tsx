@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AuditEntryDTO, EmployeeDTO, OrgResponse, SearchHitDTO, SearchResponse, SessionResponse, UnitDTO, UnitType } from "../shared/types.js";
 import { ApiError, api, setCsrf } from "./api.js";
 import { AuditList, ConfirmDialog, EmployeeCard, EmployeeForm, LoginModal, PasswordModal, UnitForm } from "./components/Panels.js";
@@ -49,7 +49,9 @@ export function App() {
   const [audit, setAudit] = useState<AuditEntryDTO[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
+  const [resultsBox, setResultsBox] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const loadOrg = useCallback(async () => {
     const data = await api<OrgResponse>("/api/org");
@@ -110,6 +112,32 @@ export function App() {
     }, 200);
     return () => window.clearTimeout(handle);
   }, [query, companyId, searchSkills]);
+
+  useLayoutEffect(() => {
+    if (!searchOpen) {
+      setResultsBox(null);
+      return;
+    }
+    const place = () => {
+      const search = searchWrapRef.current;
+      const toolbar = toolbarRef.current;
+      if (!search || !toolbar) return;
+      const searchBox = search.getBoundingClientRect();
+      const toolbarBox = toolbar.getBoundingClientRect();
+      setResultsBox({
+        top: toolbarBox.bottom + 6,
+        left: searchBox.left,
+        width: searchBox.width,
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [searchOpen, results, searching, searchSkills]);
 
   useEffect(() => {
     if (panel?.kind !== "audit") return;
@@ -368,7 +396,16 @@ export function App() {
             </label>
           </div>
           {searchOpen ? (
-            <ul id="search-results" role="listbox" className="search-results">
+            <ul
+              id="search-results"
+              role="listbox"
+              className="search-results"
+              style={
+                resultsBox
+                  ? { top: resultsBox.top, left: resultsBox.left, width: resultsBox.width }
+                  : { visibility: "hidden" }
+              }
+            >
               {searching ? <li className="muted">Ищем…</li> : null}
               {!searching && results.length === 0 ? <li className="muted">Никого не нашли</li> : null}
               {results.map((item, index) => (
@@ -421,7 +458,7 @@ export function App() {
         </div>
       </header>
 
-      <div className="toolbar">
+      <div className="toolbar" ref={toolbarRef}>
         <div className="depth" role="group" aria-label="Глубина структуры">
           {DEPTHS.map((item) => (
             <button
