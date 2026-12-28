@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UnitDTO } from "../../shared/types.js";
 import { companyAccent, initials, UNIT_LABEL } from "../format.js";
 import { fitView, type ChartLayout } from "../layout.js";
+import { photoSrc } from "../photos.js";
 
 type View = { x: number; y: number; scale: number };
 
@@ -267,7 +268,7 @@ export function Avatar({ name, photoId, large = false }: { name: string; photoId
   const [broken, setBroken] = useState(false);
   const className = large ? "avatar lg" : "avatar";
   if (photoId && !broken) {
-    return <img className={className} src={`/api/photos/${photoId}`} alt="" onError={() => setBroken(true)} />;
+    return <img className={className} src={photoSrc(photoId)} alt="" onError={() => setBroken(true)} />;
   }
   return (
     <span className={`${className} fallback`} aria-hidden="true">

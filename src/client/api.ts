@@ -13,12 +13,18 @@ export class ApiError extends Error {
 }
 
 let csrfToken: string | null = null;
+let apiHandler: (<T>(path: string, init?: RequestInit) => Promise<T>) | null = null;
 
 export function setCsrf(token: string | null): void {
   csrfToken = token;
 }
 
+export function setApiHandler(handler: (<T>(path: string, init?: RequestInit) => Promise<T>) | null): void {
+  apiHandler = handler;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (apiHandler) return apiHandler<T>(path, init);
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
     headers.set("content-type", "application/json");

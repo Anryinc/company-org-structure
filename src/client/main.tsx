@@ -15,8 +15,18 @@ import "./styles.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Не найден корневой элемент");
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const mount = root;
+
+async function start(): Promise<void> {
+  if (import.meta.env.VITE_STATIC_DEMO === "true") {
+    const { installStaticDemo } = await import("./demo/boot.js");
+    installStaticDemo();
+  }
+  createRoot(mount).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+void start();

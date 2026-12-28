@@ -3,6 +3,7 @@ import type { AuditEntryDTO, EmployeeDTO, OrgResponse, SearchHitDTO, SearchRespo
 import { ApiError, api, setCsrf } from "./api.js";
 import { AuditList, ConfirmDialog, EmployeeCard, EmployeeForm, LoginModal, PasswordModal, UnitForm } from "./components/Panels.js";
 import { OrgChart } from "./components/OrgChart.js";
+import { isStaticDemo } from "./demo-flag.js";
 import { CHILD_KIND } from "./format.js";
 import { activeDepth, buildLayout, expansionFor, setsEqual, type DepthLevel } from "./layout.js";
 
@@ -73,6 +74,7 @@ export function App() {
         if (cancelled) return;
         setCsrf(me.csrfToken);
         setLoginName(me.user?.login ?? null);
+        if (isStaticDemo && wantsAdminPath() && !me.user) setLoginOpen(true);
         await loadOrg();
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : "Не удалось загрузить структуру");
@@ -349,7 +351,7 @@ export function App() {
         <div className="brand">
           <span className="mark" aria-hidden="true" />
           <div>
-            <p className="kicker">Внутренний справочник</p>
+            <p className="kicker">{isStaticDemo ? "Демонстрационный справочник" : "Внутренний справочник"}</p>
             <h1>Оргструктура</h1>
           </div>
         </div>
@@ -430,9 +432,11 @@ export function App() {
               <button type="button" onClick={() => setPanel({ kind: "audit" })}>
                 Журнал
               </button>
-              <button type="button" onClick={() => setPasswordOpen(true)}>
-                Пароль
-              </button>
+              {isStaticDemo ? null : (
+                <button type="button" onClick={() => setPasswordOpen(true)}>
+                  Пароль
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -494,9 +498,32 @@ export function App() {
         <p className="hint view-hint">Колёсико меняет масштаб, перетаскивание фона — положение схемы.</p>
       </div>
 
+      {isStaticDemo ? (
+        <div className="demobar" data-testid="demo-banner">
+          <span>Демо-режим GitHub Pages: данные хранятся только в вашем браузере</span>
+          <button
+            type="button"
+            data-testid="demo-reset"
+            onClick={() => {
+              void api("/api/demo/reset", { method: "POST", body: JSON.stringify({}) })
+                .then(() => loadOrg())
+                .then(() => {
+                  setPanel(null);
+                  setSelectedId(null);
+                  setFitSignal((value) => value + 1);
+                  setToast("Демо-данные сброшены");
+                })
+                .catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось сбросить демо"));
+            }}
+          >
+            Сбросить демо
+          </button>
+        </div>
+      ) : null}
+
       {admin ? (
         <div className="adminbar">
-          <span>Режим администратора</span>
+          <span>{isStaticDemo ? "Демо-режим администратора" : "Режим администратора"}</span>
           <button type="button" onClick={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}>
             Добавить компанию
           </button>
@@ -586,6 +613,7 @@ export function App() {
       {toast ? <div className="toast" role="status">{toast}</div> : null}
       {loginOpen ? (
         <LoginModal
+          demo={isStaticDemo}
           onClose={() => setLoginOpen(false)}
           onSubmit={async (login, password) => {
             const session = await api<SessionResponse>("/api/auth/login", {
@@ -595,11 +623,11 @@ export function App() {
             setCsrf(session.csrfToken);
             setLoginName(session.user?.login ?? login);
             setLoginOpen(false);
-            setToast("Вы вошли как администратор");
+            setToast(isStaticDemo ? "Открыт локальный демо-режим администратора" : "Вы вошли как администратор");
           }}
         />
       ) : null}
-      {passwordOpen ? (
+      {passwordOpen && !isStaticDemo ? (
         <PasswordModal
           onClose={() => setPasswordOpen(false)}
           onSubmit={async (currentPassword, newPassword) => {
@@ -631,4 +659,10 @@ export function App() {
       ) : null}
     </div>
   );
+}
+
+function wantsAdminPath(): boolean {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+  const path = window.location.pathname.replace(/\/$/, "");
+  return path === `${base}/admin` || path.endsWith("/admin");
 }

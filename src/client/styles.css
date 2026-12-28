@@ -277,6 +277,29 @@ button.danger { color: var(--danger); }
   justify-content: space-between;
 }
 
+.demobar {
+  margin: 0 22px 12px;
+  padding: 8px 10px 8px 14px;
+  border-left: 4px solid var(--teal);
+  background: var(--teal-soft);
+  border-radius: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.demobar button {
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: 999px;
+  padding: 8px 14px;
+  color: var(--ink);
+  flex: none;
+}
+
 .stage {
   position: relative;
   flex: 1;
@@ -587,6 +610,7 @@ button.danger { color: var(--danger); }
   .search-row { flex-wrap: wrap; }
   html, body, #root, .app { height: 100%; overflow: hidden; }
   .topbar, .toolbar { padding-left: 12px; padding-right: 12px; }
+  .demobar, .adminbar { margin-left: 12px; margin-right: 12px; flex-wrap: wrap; }
   .depth, .chips { width: 100%; max-width: 100%; }
   .chips { flex-wrap: wrap; overflow: visible; }
   .depth button {
@@ -599,7 +623,9 @@ button.danger { color: var(--danger); }
     white-space: normal;
   }
   .stage { min-height: 0; }
+  .demobar { font-size: 0.82rem; padding: 6px 8px 6px 10px; }
   .drawer {
+    position: fixed;
     top: auto;
     left: 0;
     right: 0;
@@ -607,7 +633,7 @@ button.danger { color: var(--danger); }
     width: 100%;
     height: auto;
     max-height: min(78dvh, 720px);
-    z-index: 5;
+    z-index: 8;
     border-radius: 22px 22px 0 0;
   }
   .stage { margin: 0; border-radius: 0; border-left: 0; border-right: 0; }
