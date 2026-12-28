@@ -654,9 +654,11 @@ export function AuditList({ entries, onClose }: { entries: AuditEntryDTO[]; onCl
 export function LoginModal({
   onClose,
   onSubmit,
+  demo = false,
 }: {
   onClose: () => void;
   onSubmit: (login: string, password: string) => Promise<void>;
+  demo?: boolean;
 }) {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
@@ -668,7 +670,7 @@ export function LoginModal({
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(login.trim(), password);
+      await onSubmit(demo ? "демо" : login.trim(), demo ? "demo" : password);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось войти");
       setBusy(false);
@@ -678,33 +680,42 @@ export function LoginModal({
   return (
     <div className="modal-scrim">
       <form className="modal" onSubmit={submit} role="dialog" aria-labelledby="login-title">
-        <p className="kicker">Только для сотрудников с правами</p>
-        <h2 id="login-title">Вход для администратора</h2>
-        <label>
-          Логин
-          <input
-            data-testid="login-name"
-            value={login}
-            onChange={(event) => setLogin(event.target.value)}
-            autoComplete="username"
-            required
-          />
-        </label>
-        <label>
-          Пароль
-          <input
-            data-testid="login-password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
+        <p className="kicker">{demo ? "Локальная демонстрация" : "Только для сотрудников с правами"}</p>
+        <h2 id="login-title">{demo ? "Демо-режим администратора" : "Вход для администратора"}</h2>
+        {demo ? (
+          <p className="hint">
+            Это не настоящая защита: данные и правки остаются только в этом браузере. Нажмите кнопку, чтобы проверить
+            создание, правку и удаление блоков, сотрудников, навыков и фото.
+          </p>
+        ) : (
+          <>
+            <label>
+              Логин
+              <input
+                data-testid="login-name"
+                value={login}
+                onChange={(event) => setLogin(event.target.value)}
+                autoComplete="username"
+                required
+              />
+            </label>
+            <label>
+              Пароль
+              <input
+                data-testid="login-password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </label>
+          </>
+        )}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="drawer-actions">
           <button type="submit" className="primary" data-testid="login-submit" disabled={busy}>
-            {busy ? "Проверяем…" : "Войти"}
+            {busy ? "Открываем…" : demo ? "Войти в демо-админку" : "Войти"}
           </button>
           <button type="button" onClick={onClose}>
             Отмена
