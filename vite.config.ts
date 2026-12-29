@@ -11,14 +11,13 @@ function normalizeBase(raw: string | undefined): string {
 }
 
 function pagesFallback(): Plugin {
-  let outDir = "dist/client";
+  let outDir = "dist";
   return {
     name: "pages-fallback",
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
     closeBundle() {
-      if (process.env.VITE_STATIC_DEMO !== "true") return;
       copyFileSync(join(outDir, "index.html"), join(outDir, "404.html"));
       writeFileSync(join(outDir, ".nojekyll"), "");
     },
@@ -29,24 +28,20 @@ export default defineConfig({
   base: normalizeBase(process.env.VITE_BASE_PATH),
   plugins: [react(), pagesFallback()],
   build: {
-    outDir: "dist/client",
+    outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
   },
   server: {
     port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:3000",
-        changeOrigin: false,
-      },
-    },
+  },
+  preview: {
+    port: 4173,
   },
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
-    testTimeout: 20_000,
-    hookTimeout: 20_000,
-    fileParallelism: false,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

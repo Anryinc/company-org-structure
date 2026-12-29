@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UnitDTO } from "../../shared/types.js";
 import { companyAccent, initials, UNIT_LABEL } from "../format.js";
 import { fitView, type ChartLayout } from "../layout.js";
-import { photoSrc } from "../photos.js";
 
 type View = { x: number; y: number; scale: number };
 
@@ -14,6 +13,7 @@ type Props = {
   focusSerial: number;
   fitSignal: number;
   admin: boolean;
+  photoUrls: Record<string, string>;
   onToggle: (id: string) => void;
   onOpenEmployee: (id: string) => void;
   onEditUnit: (id: string) => void;
@@ -28,6 +28,7 @@ export function OrgChart({
   focusSerial,
   fitSignal,
   admin,
+  photoUrls,
   onToggle,
   onOpenEmployee,
   onEditUnit,
@@ -42,9 +43,10 @@ export function OrgChart({
   const seenFit = useRef(0);
   const seenFocus = useRef(0);
   const byKey = useMemo(() => new Map(layout.nodes.map((node) => [node.key, node])), [layout.nodes]);
+  const reduceMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function animateTo(next: View) {
-    setAnimated(true);
+    setAnimated(!reduceMotion);
     viewRef.current = next;
     setView(next);
     window.setTimeout(() => setAnimated(false), 480);
@@ -159,7 +161,7 @@ export function OrgChart({
         }}
       >
         <svg className="edges" width={layout.width} height={layout.height} aria-hidden="true">
-          {layout.edges.map((edge) => {
+          {layout.edges.map((edge, index) => {
             const from = byKey.get(edge.from);
             const to = byKey.get(edge.to);
             if (!from || !to) return null;
@@ -168,11 +170,16 @@ export function OrgChart({
             const x2 = to.x + to.width / 2;
             const y2 = to.y;
             const mid = (y1 + y2) / 2;
+            const d = `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
             return (
-              <path
-                key={`${edge.from}-${edge.to}`}
-                d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
-              />
+              <g key={`${edge.from}-${edge.to}`}>
+                <path className="edge-line" d={d} />
+                {reduceMotion ? null : (
+                  <circle className="edge-pulse" r="3.2">
+                    <animateMotion dur={`${2.8 + (index % 5) * 0.25}s`} repeatCount="indefinite" path={d} />
+                  </circle>
+                )}
+              </g>
             );
           })}
         </svg>
@@ -220,7 +227,7 @@ export function OrgChart({
                   data-testid={`employee-${node.id}`}
                   onClick={() => onOpenEmployee(node.id)}
                 >
-                  <Avatar name={node.employee.fullName} photoId={node.employee.photoId} />
+                  <Avatar name={node.employee.fullName} photoUrl={node.employee.photoId ? photoUrls[node.employee.photoId] : undefined} />
                   <span className="person-copy">
                     <span className="node-title" title={node.employee.fullName}>
                       {node.employee.fullName}
@@ -264,11 +271,11 @@ export function OrgChart({
   );
 }
 
-export function Avatar({ name, photoId, large = false }: { name: string; photoId: string | null; large?: boolean }) {
+export function Avatar({ name, photoUrl, large = false }: { name: string; photoUrl?: string; large?: boolean }) {
   const [broken, setBroken] = useState(false);
   const className = large ? "avatar lg" : "avatar";
-  if (photoId && !broken) {
-    return <img className={className} src={photoSrc(photoId)} alt="" onError={() => setBroken(true)} />;
+  if (photoUrl && !broken) {
+    return <img className={className} src={photoUrl} alt="" onError={() => setBroken(true)} />;
   }
   return (
     <span className={`${className} fallback`} aria-hidden="true">

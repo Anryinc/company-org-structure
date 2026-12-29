@@ -1,14 +1,33 @@
 export type UnitType = "company" | "department" | "division" | "team";
 
-export type UnitDTO = {
+export type UnitRecord = {
   id: string;
   type: UnitType;
   name: string;
   parentId: string | null;
   sortOrder: number;
-  createdAt: string;
-  updatedAt: string;
 };
+
+export type EmployeeRecord = {
+  id: string;
+  fullName: string;
+  position: string;
+  email: string | null;
+  telegram: string | null;
+  skills: string[];
+  legalEntity: string;
+  unitId: string;
+  managerId: string | null;
+  photoId: string | null;
+};
+
+export type OrgDocument = {
+  version: 1;
+  units: UnitRecord[];
+  employees: EmployeeRecord[];
+};
+
+export type UnitDTO = UnitRecord;
 
 export type SkillDTO = {
   id: string;
@@ -32,42 +51,18 @@ export type EmployeeDTO = {
   department: string;
   company: string;
   companyId: string;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type OrgResponse = {
-  units: UnitDTO[];
-  employees: EmployeeDTO[];
 };
 
 export type SearchHitDTO = EmployeeDTO & {
   matchedSkills: string[];
 };
 
-export type SearchResponse = {
-  results: SearchHitDTO[];
-};
-
-export type UserDTO = {
-  login: string;
-};
-
-export type SessionResponse = {
-  user: UserDTO | null;
-  csrfToken: string;
-};
-
-export type AuditEntryDTO = {
-  id: string;
-  createdAt: string;
-  actorLogin: string | null;
-  action: string;
-  entityType: string | null;
-  entityId: string | null;
-  ip: string | null;
-};
-
-export type AuditResponse = {
-  entries: AuditEntryDTO[];
+export type EncryptedEnvelope = {
+  v: 1;
+  alg: "AES-256-GCM";
+  kdf: "PBKDF2-SHA256";
+  iterations: number;
+  salt: string;
+  iv: string;
+  ciphertext: string;
 };

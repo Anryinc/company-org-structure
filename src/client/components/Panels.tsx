@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ContactError, mailtoHref, normalizeEmail, normalizeTelegram, telegramHref } from "../../shared/contacts.js";
 import { SkillError, normalizeSkillLabel } from "../../shared/skills.js";
-import type { AuditEntryDTO, EmployeeDTO, UnitDTO, UnitType } from "../../shared/types.js";
-import { api } from "../api.js";
-import { ACTION_LABEL, ADD_LABEL, PARENT_TYPE, UNIT_LABEL, ancestry, formatWhen } from "../format.js";
+import type { EmployeeDTO, UnitDTO, UnitType } from "../../shared/types.js";
+import { ADD_LABEL, PARENT_TYPE, UNIT_LABEL, ancestry } from "../format.js";
 import { Avatar } from "./OrgChart.js";
 
-type EmployeeDraft = {
+export type EmployeeDraft = {
   fullName: string;
   position: string;
   email: string | null;
@@ -14,6 +13,7 @@ type EmployeeDraft = {
   legalEntity: string;
   unitId: string;
   managerId: string | null;
+  skills: string[];
   file: File | null;
   removePhoto: boolean;
 };
@@ -23,19 +23,19 @@ type UnitDraft = { name: string; parentId: string | null };
 export function EmployeeCard({
   employee,
   admin,
+  photoUrl,
   onClose,
   onManager,
   onEdit,
   onDelete,
-  onChanged,
 }: {
   employee: EmployeeDTO;
   admin: boolean;
+  photoUrl?: string;
   onClose: () => void;
   onManager: (id: string) => void;
   onEdit: () => void;
   onDelete: () => void;
-  onChanged: (employee: EmployeeDTO) => void;
 }) {
   return (
     <section className="drawer" role="dialog" aria-labelledby="employee-title" data-testid="employee-card">
@@ -46,7 +46,7 @@ export function EmployeeCard({
         </button>
       </header>
       <div className="card-hero">
-        <Avatar name={employee.fullName} photoId={employee.photoId} large />
+        <Avatar name={employee.fullName} photoUrl={photoUrl} large />
         <div>
           <h2 id="employee-title">{employee.fullName}</h2>
           <p className="position">{employee.position || "Должность не указана"}</p>
@@ -98,7 +98,17 @@ export function EmployeeCard({
           <dd>{employee.company}</dd>
         </div>
       </dl>
-      <SkillEditor employee={employee} admin={admin} onChanged={onChanged} />
+      <section className="skills" aria-labelledby="skills-title">
+        <h3 id="skills-title">Сильные стороны и навыки</h3>
+        {employee.skills.length === 0 ? <p className="muted">Пока не указаны</p> : null}
+        <ul className="skill-list">
+          {employee.skills.map((skill) => (
+            <li key={skill.id} className="skill-chip">
+              <span>{skill.label}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
       {admin ? (
         <div className="drawer-actions">
           <button type="button" className="primary" onClick={onEdit}>
@@ -109,169 +119,6 @@ export function EmployeeCard({
           </button>
         </div>
       ) : null}
-    </section>
-  );
-}
-
-function SkillEditor({
-  employee,
-  admin,
-  onChanged,
-}: {
-  employee: EmployeeDTO;
-  admin: boolean;
-  onChanged: (employee: EmployeeDTO) => void;
-}) {
-  const [label, setLabel] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editLabel, setEditLabel] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function add() {
-    let normalized: string;
-    try {
-      normalized = normalizeSkillLabel(label);
-    } catch (err) {
-      setError(err instanceof SkillError ? err.message : "Проверьте навык");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills`, {
-        method: "POST",
-        body: JSON.stringify({ label: normalized }),
-      });
-      onChanged(updated);
-      setLabel("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось добавить навык");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveEdit(skillId: string) {
-    let normalized: string;
-    try {
-      normalized = normalizeSkillLabel(editLabel);
-    } catch (err) {
-      setError(err instanceof SkillError ? err.message : "Проверьте навык");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills/${skillId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ label: normalized }),
-      });
-      onChanged(updated);
-      setEditingId(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось изменить навык");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function remove(skillId: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      const updated = await api<EmployeeDTO>(`/api/employees/${employee.id}/skills/${skillId}`, {
-        method: "DELETE",
-        body: JSON.stringify({}),
-      });
-      onChanged(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось удалить навык");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="skills" aria-labelledby="skills-title">
-      <h3 id="skills-title">Сильные стороны и навыки</h3>
-      {employee.skills.length === 0 ? <p className="muted">Пока не указаны</p> : null}
-      <ul className="skill-list">
-        {employee.skills.map((skill) => (
-          <li key={skill.id} className="skill-chip">
-            {admin && editingId === skill.id ? (
-              <div className="skill-edit">
-                <input
-                  value={editLabel}
-                  onChange={(event) => setEditLabel(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void saveEdit(skill.id);
-                    }
-                  }}
-                  maxLength={50}
-                  aria-label={`Новое название: ${skill.label}`}
-                />
-                <button type="button" disabled={busy} onClick={() => void saveEdit(skill.id)}>
-                  Сохранить
-                </button>
-              </div>
-            ) : (
-              <>
-                <span>{skill.label}</span>
-                {admin ? (
-                  <>
-                    <button
-                      type="button"
-                      className="text-btn"
-                      onClick={() => {
-                        setEditingId(skill.id);
-                        setEditLabel(skill.label);
-                      }}
-                    >
-                      Изменить
-                    </button>
-                    <button type="button" className="text-btn" disabled={busy} onClick={() => void remove(skill.id)}>
-                      Удалить
-                    </button>
-                  </>
-                ) : null}
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <div className="skill-add">
-        <label className="sr" htmlFor={`skill-label-${employee.id}`}>
-          Новый навык
-        </label>
-        <input
-          id={`skill-label-${employee.id}`}
-          data-testid="skill-input"
-          value={label}
-          onChange={(event) => setLabel(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.stopPropagation();
-              void add();
-            }
-          }}
-          maxLength={50}
-          placeholder="Например, Ceph или найм"
-          autoComplete="off"
-        />
-        <button type="button" className="primary" data-testid="skill-add" disabled={busy} onClick={() => void add()}>
-          Добавить
-        </button>
-      </div>
     </section>
   );
 }
@@ -301,7 +148,6 @@ export function EmployeeForm({
   presetUnitId,
   onCancel,
   onSubmit,
-  onChanged,
 }: {
   mode: "create" | "edit";
   employee?: EmployeeDTO;
@@ -310,7 +156,6 @@ export function EmployeeForm({
   presetUnitId?: string;
   onCancel: () => void;
   onSubmit: (draft: EmployeeDraft) => Promise<void>;
-  onChanged?: (employee: EmployeeDTO) => void;
 }) {
   const teams = units.filter((unit) => unit.type === "team");
   const [fullName, setFullName] = useState(employee?.fullName ?? "");
@@ -321,6 +166,7 @@ export function EmployeeForm({
   const [unitId, setUnitId] = useState(employee?.unitId ?? presetUnitId ?? teams[0]?.id ?? "");
   const [managerId, setManagerId] = useState(employee?.managerId ?? "");
   const [managerQuery, setManagerQuery] = useState(employee?.managerName ?? "");
+  const [skills, setSkills] = useState(employee?.skills.map((skill) => skill.label).join(", ") ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -362,10 +208,6 @@ export function EmployeeForm({
       setError("Фото больше 5 МБ");
       return;
     }
-    if (file && file.type && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setError("Допустимы только JPEG, PNG или WebP");
-      return;
-    }
     let normalizedEmail: string | null;
     let normalizedTelegram: string | null;
     try {
@@ -373,6 +215,16 @@ export function EmployeeForm({
       normalizedTelegram = normalizeTelegram(telegram);
     } catch (err) {
       setError(err instanceof ContactError ? err.message : "Проверьте почту и Telegram");
+      return;
+    }
+    const skillLabels: string[] = [];
+    try {
+      for (const part of skills.split(/[,;]/)) {
+        if (!part.trim()) continue;
+        skillLabels.push(normalizeSkillLabel(part));
+      }
+    } catch (err) {
+      setError(err instanceof SkillError ? err.message : "Проверьте навыки");
       return;
     }
     setBusy(true);
@@ -386,6 +238,7 @@ export function EmployeeForm({
         legalEntity: legalEntity.trim(),
         unitId,
         managerId: managerId || null,
+        skills: skillLabels,
         file,
         removePhoto,
       });
@@ -404,7 +257,6 @@ export function EmployeeForm({
         </button>
       </header>
       <h2>{mode === "create" ? "Добавить сотрудника" : fullName || "Сотрудник"}</h2>
-      {mode === "edit" && employee && onChanged ? <SkillEditor employee={employee} admin onChanged={onChanged} /> : null}
       <label>
         ФИО
         <input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={200} required />
@@ -415,26 +267,11 @@ export function EmployeeForm({
       </label>
       <label>
         Почта
-        <input
-          type="email"
-          inputMode="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          maxLength={254}
-          autoComplete="off"
-          placeholder="name@company.ru"
-        />
+        <input type="email" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} autoComplete="off" />
       </label>
       <label>
         Telegram
-        <input
-          value={telegram}
-          onChange={(event) => setTelegram(event.target.value)}
-          maxLength={64}
-          autoComplete="off"
-          placeholder="@username"
-          spellCheck={false}
-        />
+        <input value={telegram} onChange={(event) => setTelegram(event.target.value)} maxLength={64} autoComplete="off" placeholder="@username" spellCheck={false} />
       </label>
       <label>
         Команда
@@ -489,19 +326,17 @@ export function EmployeeForm({
       ) : null}
       <label>
         Оформлен
-        <input
-          value={legalEntity}
-          onChange={(event) => setLegalEntity(event.target.value)}
-          list="legal-entities"
-          maxLength={200}
-          required
-        />
+        <input value={legalEntity} onChange={(event) => setLegalEntity(event.target.value)} list="legal-entities" maxLength={200} required />
       </label>
       <datalist id="legal-entities">
         {entities.map((entity) => (
           <option key={entity} value={entity} />
         ))}
       </datalist>
+      <label>
+        Сильные стороны и навыки
+        <input value={skills} onChange={(event) => setSkills(event.target.value)} placeholder="через запятую" />
+      </label>
       <p className="hint">Компания, отдел и департамент берутся из выбранной команды.</p>
       <label className="file">
         Фото
@@ -625,43 +460,14 @@ export function UnitForm({
   );
 }
 
-export function AuditList({ entries, onClose }: { entries: AuditEntryDTO[]; onClose: () => void }) {
-  return (
-    <section className="drawer" role="dialog" aria-labelledby="audit-title">
-      <header className="drawer-head">
-        <p className="kicker">Безопасность</p>
-        <button type="button" className="text-btn" onClick={onClose}>
-          Закрыть
-        </button>
-      </header>
-      <h2 id="audit-title">Журнал действий</h2>
-      <ul className="audit">
-        {entries.length === 0 ? <li>Записей пока нет</li> : null}
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            <strong>{ACTION_LABEL[entry.action] ?? entry.action}</strong>
-            <span>
-              {formatWhen(entry.createdAt)}
-              {entry.actorLogin ? ` · ${entry.actorLogin}` : ""}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-export function LoginModal({
+export function TokenModal({
   onClose,
   onSubmit,
-  demo = false,
 }: {
   onClose: () => void;
-  onSubmit: (login: string, password: string) => Promise<void>;
-  demo?: boolean;
+  onSubmit: (token: string) => Promise<void>;
 }) {
-  const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
+  const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -670,116 +476,38 @@ export function LoginModal({
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(demo ? "демо" : login.trim(), demo ? "demo" : password);
+      await onSubmit(token.trim());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось войти");
+      setError(err instanceof Error ? err.message : "Не удалось проверить токен");
       setBusy(false);
     }
   }
 
   return (
     <div className="modal-scrim">
-      <form className="modal" onSubmit={submit} role="dialog" aria-labelledby="login-title">
-        <p className="kicker">{demo ? "Локальная демонстрация" : "Только для сотрудников с правами"}</p>
-        <h2 id="login-title">{demo ? "Демо-режим администратора" : "Вход для администратора"}</h2>
-        {demo ? (
-          <p className="hint">
-            Это не настоящая защита: данные и правки остаются только в этом браузере. Нажмите кнопку, чтобы проверить
-            создание, правку и удаление блоков, сотрудников, навыков и фото.
-          </p>
-        ) : (
-          <>
-            <label>
-              Логин
-              <input
-                data-testid="login-name"
-                value={login}
-                onChange={(event) => setLogin(event.target.value)}
-                autoComplete="username"
-                required
-              />
-            </label>
-            <label>
-              Пароль
-              <input
-                data-testid="login-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                required
-              />
-            </label>
-          </>
-        )}
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        <div className="drawer-actions">
-          <button type="submit" className="primary" data-testid="login-submit" disabled={busy}>
-            {busy ? "Открываем…" : demo ? "Войти в демо-админку" : "Войти"}
-          </button>
-          <button type="button" onClick={onClose}>
-            Отмена
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-export function PasswordModal({
-  onClose,
-  onSubmit,
-}: {
-  onClose: () => void;
-  onSubmit: (currentPassword: string, newPassword: string) => Promise<void>;
-}) {
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(currentPassword, newPassword);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сменить пароль");
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="modal-scrim">
-      <form className="modal" onSubmit={submit} role="dialog" aria-labelledby="password-title">
-        <h2 id="password-title">Смена пароля</h2>
-        <p className="hint">Не короче 12 символов. После смены другие сессии этого администратора завершатся.</p>
+      <form className="modal wide" onSubmit={submit} role="dialog" aria-labelledby="token-title" data-testid="admin-token-modal">
+        <p className="kicker">Админка GitHub Pages</p>
+        <h2 id="token-title">Токен доступа к репозиторию</h2>
+        <p className="hint">
+          Создайте fine-grained personal access token только для этого репозитория: GitHub → Settings → Developer settings →
+          Fine-grained tokens. Права: Contents — Read and write. Токен хранится только в этой вкладке и не пишется в
+          localStorage.
+        </p>
         <label>
-          Текущий пароль
+          Personal access token
           <input
+            data-testid="admin-token"
             type="password"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        <label>
-          Новый пароль
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            autoComplete="new-password"
-            minLength={12}
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
             required
           />
         </label>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="drawer-actions">
-          <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Сохраняем…" : "Обновить пароль"}
+          <button type="submit" className="primary" data-testid="admin-token-submit" disabled={busy}>
+            {busy ? "Проверяем…" : "Войти в админку"}
           </button>
           <button type="button" onClick={onClose}>
             Отмена
@@ -794,12 +522,14 @@ export function ConfirmDialog({
   title,
   text,
   busy,
+  confirmLabel = "Удалить",
   onCancel,
   onConfirm,
 }: {
   title: string;
   text: string;
   busy: boolean;
+  confirmLabel?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -810,7 +540,7 @@ export function ConfirmDialog({
         <p>{text}</p>
         <div className="drawer-actions">
           <button type="button" className="danger" onClick={onConfirm} disabled={busy}>
-            {busy ? "Удаляем…" : "Удалить"}
+            {busy ? "Выполняем…" : confirmLabel}
           </button>
           <button type="button" onClick={onCancel}>
             Отмена
@@ -818,5 +548,93 @@ export function ConfirmDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+export function ToolsDrawer({
+  dirty,
+  busy,
+  status,
+  onClose,
+  onSave,
+  onRotate,
+  onExportJson,
+  onExportCsv,
+  onImport,
+}: {
+  dirty: boolean;
+  busy: boolean;
+  status: string | null;
+  onClose: () => void;
+  onSave: () => Promise<void>;
+  onRotate: (next: string) => Promise<void>;
+  onExportJson: () => void;
+  onExportCsv: () => void;
+  onImport: (file: File) => Promise<void>;
+}) {
+  const [nextPass, setNextPass] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <section className="drawer" role="dialog" aria-labelledby="tools-title" data-testid="admin-tools">
+      <header className="drawer-head">
+        <p className="kicker">Админка</p>
+        <button type="button" className="text-btn" onClick={onClose}>
+          Закрыть
+        </button>
+      </header>
+      <h2 id="tools-title">Сохранение и данные</h2>
+      <p className="hint">
+        Правки живут в памяти, пока вы не сохраните их одним коммитом в репозиторий. После пуша в main сайт на GitHub Pages
+        обновится примерно за минуту.
+      </p>
+      <div className="drawer-actions">
+        <button type="button" className="primary" data-testid="admin-save" disabled={!dirty || busy} onClick={() => void onSave()}>
+          {busy ? "Сохраняем…" : "Сохранить в GitHub"}
+        </button>
+      </div>
+      {status ? <p className="hint">{status}</p> : null}
+      <h3>Импорт и экспорт</h3>
+      <p className="hint">Экспорт расшифровывает структуру только на ваш компьютер. Не кладите эти файлы в репозиторий.</p>
+      <div className="drawer-actions">
+        <button type="button" onClick={onExportJson}>
+          Скачать JSON
+        </button>
+        <button type="button" onClick={onExportCsv}>
+          Скачать CSV
+        </button>
+      </div>
+      <label className="file">
+        Импорт JSON или CSV
+        <input
+          type="file"
+          accept=".json,.csv,application/json,text/csv"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            void onImport(file).catch((err: unknown) => setError(err instanceof Error ? err.message : "Не удалось импортировать"));
+          }}
+        />
+      </label>
+      <h3>Смена парольной фразы</h3>
+      <p className="hint">Все файлы будут заново зашифрованы одним коммитом. Сообщите новую фразу сотрудникам по защищённому каналу.</p>
+      <label>
+        Новая парольная фраза
+        <input type="password" value={nextPass} onChange={(event) => setNextPass(event.target.value)} autoComplete="new-password" />
+      </label>
+      <div className="drawer-actions">
+        <button
+          type="button"
+          disabled={busy || nextPass.trim().length < 8}
+          onClick={() => {
+            setError(null);
+            void onRotate(nextPass.trim()).catch((err: unknown) => setError(err instanceof Error ? err.message : "Не удалось сменить фразу"));
+          }}
+        >
+          Перешифровать и сохранить
+        </button>
+      </div>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+    </section>
   );
 }

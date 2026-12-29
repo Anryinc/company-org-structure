@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import { activeDepth, buildLayout, expansionFor, fitView } from "../src/client/layout.js";
 import type { EmployeeDTO, UnitDTO } from "../src/shared/types.js";
 
-const now = "2026-01-01T00:00:00.000Z";
-
 function unit(id: string, type: UnitDTO["type"], name: string, parentId: string | null, sortOrder = 0): UnitDTO {
-  return { id, type, name, parentId, sortOrder, createdAt: now, updatedAt: now };
+  return { id, type, name, parentId, sortOrder };
 }
 
 function employee(id: string, fullName: string, unitId: string, companyId: string): EmployeeDTO {
@@ -26,8 +24,6 @@ function employee(id: string, fullName: string, unitId: string, companyId: strin
     department: "Департамент",
     company: "Компания",
     companyId,
-    createdAt: now,
-    updatedAt: now,
   };
 }
 
@@ -88,11 +84,7 @@ describe("org chart layout", () => {
   });
 
   it("keeps every company at the top and grows the next company sideways", () => {
-    const extra = [
-      ...units,
-      unit("c2", "company", "Вторая", null, 1),
-      unit("d2", "department", "Смежный", "c2"),
-    ];
+    const extra = [...units, unit("c2", "company", "Вторая", null, 1), unit("d2", "department", "Смежный", "c2")];
     const layout = buildLayout({
       units: extra,
       employees,
