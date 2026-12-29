@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "encrypt-demo": "tsx scripts/encrypt-demo.ts",
     "encrypt-data": "tsx scripts/encrypt-data.ts"
   },
@@ -21,10 +22,12 @@
   },
   "devDependencies": {
     "@fontsource/inter": "^5.3.2",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "playwright": "^1.66.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",

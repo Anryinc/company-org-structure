@@ -35,7 +35,7 @@ const SIZE: Record<UnitType | "employee", { w: number; h: number }> = {
 };
 
 const GAP_X = 28;
-const GAP_Y = 56;
+const GAP_Y = 78;
 const ROOT_GAP = 72;
 const PAD = 32;
 

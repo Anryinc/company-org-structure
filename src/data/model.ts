@@ -71,13 +71,51 @@ export function unitContents(document: OrgDocument, id: string): { units: number
   };
 }
 
-export function deleteUnit(document: OrgDocument, id: string, confirm: boolean): string[] {
-  unitById(document, id);
+export type UnitDeleteChoice = { mode: "cascade" } | { mode: "reparent"; targetId: string };
+
+export function reorderUnit(document: OrgDocument, id: string, direction: -1 | 1): void {
+  const unit = unitById(document, id);
+  const siblings = document.units
+    .filter((item) => item.parentId === unit.parentId)
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ru"));
+  const index = siblings.findIndex((item) => item.id === id);
+  const swap = siblings[index + direction];
+  if (!swap) return;
+  const currentOrder = unit.sortOrder;
+  unit.sortOrder = swap.sortOrder;
+  swap.sortOrder = currentOrder;
+  if (unit.sortOrder === swap.sortOrder) {
+    siblings.forEach((item, order) => {
+      item.sortOrder = order + 1;
+    });
+    const nextIndex = index + direction;
+    const current = siblings[index]!;
+    siblings[index] = siblings[nextIndex]!;
+    siblings[nextIndex] = current;
+    siblings.forEach((item, order) => {
+      item.sortOrder = order + 1;
+    });
+  }
+}
+
+export function deleteUnit(document: OrgDocument, id: string, choice: UnitDeleteChoice | boolean): string[] {
+  const unit = unitById(document, id);
+  const normalized: UnitDeleteChoice | null = choice === true ? { mode: "cascade" } : choice === false ? null : choice;
+  const counts = unitContents(document, id);
+  const nonempty = counts.units > 0 || counts.employees > 0;
+  if (nonempty && !normalized) {
+    throw new ModelError("CONFIRM_REQUIRED", "В блоке есть вложенные элементы или сотрудники. Выберите удаление или перенос.");
+  }
+  if (normalized?.mode === "reparent") {
+    reparentContents(document, unit, normalized.targetId);
+    const left = unitContents(document, id);
+    if (left.units > 0 || left.employees > 0) {
+      throw new ModelError("VALIDATION", "Не удалось перенести содержимое блока");
+    }
+  }
   const ids = descendantUnitIds(document, id);
   const employees = document.employees.filter((employee) => ids.includes(employee.unitId));
-  if ((ids.length > 1 || employees.length > 0) && !confirm) {
-    throw new ModelError("CONFIRM_REQUIRED", "В блоке есть вложенные элементы или сотрудники. Подтвердите удаление.");
-  }
   const photoIds = employees.map((employee) => employee.photoId).filter((value): value is string => Boolean(value));
   const employeeIds = new Set(employees.map((employee) => employee.id));
   document.employees = document.employees.filter((employee) => !employeeIds.has(employee.id));
@@ -85,8 +123,33 @@ export function deleteUnit(document: OrgDocument, id: string, confirm: boolean):
     if (employee.managerId && employeeIds.has(employee.managerId)) employee.managerId = null;
   }
   const remove = new Set(ids);
-  document.units = document.units.filter((unit) => !remove.has(unit.id));
+  document.units = document.units.filter((item) => !remove.has(item.id));
   return photoIds;
+}
+
+function reparentContents(document: OrgDocument, unit: UnitRecord, targetId: string): void {
+  if (targetId === unit.id) throw new ModelError("VALIDATION", "Нельзя перенести содержимое в удаляемый блок");
+  const target = unitById(document, targetId);
+  const nested = new Set(descendantUnitIds(document, unit.id));
+  if (nested.has(target.id)) throw new ModelError("VALIDATION", "Нельзя перенести содержимое внутрь удаляемого блока");
+  if (unit.type === "team") {
+    if (target.type !== "team") throw new ModelError("VALIDATION", "Сотрудников можно перенести только в другую команду");
+    const moving = document.employees.filter((employee) => employee.unitId === unit.id);
+    for (const employee of moving) employee.unitId = target.id;
+    return;
+  }
+  if (target.type !== unit.type) {
+    throw new ModelError("VALIDATION", "Содержимое можно перенести только в блок того же уровня");
+  }
+  const children = document.units.filter((item) => item.parentId === unit.id);
+  let order = document.units
+    .filter((item) => item.parentId === target.id)
+    .reduce((max, item) => Math.max(max, item.sortOrder), 0);
+  for (const child of children) {
+    order += 1;
+    child.parentId = target.id;
+    child.sortOrder = order;
+  }
 }
 
 export function createEmployee(document: OrgDocument, draft: EmployeeDraft): EmployeeRecord {

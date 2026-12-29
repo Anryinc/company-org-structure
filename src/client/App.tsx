@@ -10,11 +10,13 @@ import {
   deleteEmployee,
   deleteUnit,
   ModelError,
+  reorderUnit,
   setEmployeePhoto,
   setEmployeeSkills,
   unitContents,
   updateEmployee,
   updateUnit,
+  type UnitDeleteChoice,
 } from "../data/model.js";
 import { searchEmployees } from "../data/search.js";
 import {
@@ -29,7 +31,8 @@ import {
 } from "../github/commit.js";
 import { parseOrgDocument } from "../shared/schema.js";
 import type { EmployeeDTO, OrgDocument, SearchHitDTO, UnitDTO, UnitType } from "../shared/types.js";
-import { ConfirmDialog, EmployeeCard, EmployeeForm, TokenModal, ToolsDrawer, UnitForm, type EmployeeDraft } from "./components/Panels.js";
+import { ConfirmDialog, DeleteUnitDialog, EmployeeCard, EmployeeForm, TokenModal, ToolsDrawer, UnitForm, type EmployeeDraft } from "./components/Panels.js";
+import { reparentTargets, StructurePanel } from "./components/StructurePanel.js";
 import { OrgChart } from "./components/OrgChart.js";
 import { UnlockScreen } from "./components/Unlock.js";
 import { adminHref, appBase, CHILD_KIND, isAdminPath, isEmbedMode, viewerHref } from "./format.js";
@@ -76,9 +79,11 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
-  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [unitDeleteId, setUnitDeleteId] = useState<string | null>(null);
+  const [structureOpen, setStructureOpen] = useState(true);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [searchSkills, setSearchSkills] = useState(false);
@@ -147,7 +152,7 @@ export function App() {
         if (remember) await saveRememberedKey(decrypted.key);
         else await clearRememberedKey();
         setUnlocked(true);
-        if (adminRoute && !sessionStorage.getItem(TOKEN_KEY)) setTokenOpen(true);
+        if (adminRoute) await openAdminFromSession();
       } catch (err) {
         setUnlockError(err instanceof Error ? err.message : "Не удалось открыть справочник");
       } finally {
@@ -176,7 +181,7 @@ export function App() {
         applyDocument(parsed, false);
         await loadPhotos(parsed, remembered);
         setUnlocked(true);
-        if (adminRoute && !sessionStorage.getItem(TOKEN_KEY)) setTokenOpen(true);
+        if (adminRoute) await openAdminFromSession();
       } catch {
         await clearRememberedKey();
       } finally {
@@ -333,23 +338,21 @@ export function App() {
   }
 
   function askDeleteUnit(unit: UnitDTO) {
-    if (!documentState) return;
-    const counts = unitContents(documentState, unit.id);
-    setConfirm({
-      title: `Удалить «${unit.name}»?`,
-      text:
-        counts.units > 0 || counts.employees > 0
-          ? "Внутри есть вложенные блоки или сотрудники. Они будут удалены вместе с фотографиями."
-          : "Блок будет удалён после сохранения.",
-      run: async () => {
-        mutate((draft) => {
-          const photos = deleteUnit(draft, unit.id, true);
-          setDeletedPhotos((prev) => [...prev, ...photos]);
-        });
-        setPanel(null);
-        setToast("Блок удалён в черновике");
-      },
-    });
+    setUnitDeleteId(unit.id);
+  }
+
+  function applyUnitDelete(unit: UnitDTO, choice: UnitDeleteChoice) {
+    try {
+      mutate((draft) => {
+        const photos = deleteUnit(draft, unit.id, choice);
+        setDeletedPhotos((prev) => [...prev, ...photos]);
+      });
+      setUnitDeleteId(null);
+      setPanel(null);
+      setToast("Блок удалён в черновике. Сохраните коммит, чтобы опубликовать.");
+    } catch (err) {
+      setToast(err instanceof ModelError ? err.message : "Не удалось удалить блок");
+    }
   }
 
   function askDeleteEmployee(employee: EmployeeDTO) {
@@ -387,6 +390,42 @@ export function App() {
     setDeletedPhotos([]);
     setTokenOpen(false);
     setToast("Админка открыта. Правки публикуются коммитом в main.");
+  }
+
+  async function openAdminFromSession() {
+    const stored = sessionStorage.getItem(TOKEN_KEY);
+    if (!stored) {
+      setTokenOpen(true);
+      return;
+    }
+    try {
+      await ensureAdminSession(stored);
+    } catch (err) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      baseShaRef.current = null;
+      setTokenOpen(true);
+      setToast(err instanceof Error ? err.message : "Не удалось проверить токен GitHub");
+    }
+  }
+
+  async function discardDraft() {
+    if (!keyRef.current) throw new Error("Сначала откройте справочник парольной фразой");
+    let parsed: OrgDocument;
+    if (token) {
+      const raw = await readRepoFile(githubConfigFromEnv(), token, DATA_PATH);
+      parsed = parseOrgDocument(await decryptJsonWithKey(parseEnvelope(JSON.parse(raw) as unknown), keyRef.current));
+    } else {
+      const envelope = parseEnvelope(await fetchEnvelope());
+      parsed = parseOrgDocument(await decryptJsonWithKey(envelope, keyRef.current));
+    }
+    applyDocument(parsed, false);
+    setDirty(false);
+    setPendingPhotos({});
+    setDeletedPhotos([]);
+    await loadPhotos(parsed, keyRef.current);
+    setPanel(null);
+    setToast("Черновик сброшен");
   }
 
   async function saveToGithub(nextPassphrase?: string) {
@@ -469,6 +508,18 @@ export function App() {
 
   const selected = employees.find((item) => item.id === (panel?.kind === "employee" ? panel.id : panel?.kind === "employee-form" && panel.mode === "edit" ? panel.id : selectedId));
   const editUnit = panel?.kind === "unit-form" && panel.mode === "edit" ? units.find((unit) => unit.id === panel.id) : undefined;
+  const deletingUnit = unitDeleteId ? units.find((unit) => unit.id === unitDeleteId) : undefined;
+  const deletingCounts = deletingUnit && documentState ? unitContents(documentState, deletingUnit.id) : { units: 0, employees: 0 };
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   if (!unlocked) {
     return <UnlockScreen busy={unlockBusy} error={unlockError} onUnlock={unlockWithPassphrase} />;
@@ -623,8 +674,19 @@ export function App() {
         <div className="adminbar">
           <span>{dirty ? "Есть несохранённые правки" : "Режим администратора"}</span>
           <div className="session">
+            <button type="button" data-testid="structure-toggle" onClick={() => setStructureOpen((value) => !value)}>
+              {structureOpen ? "Скрыть структуру" : "Структура"}
+            </button>
             <button type="button" onClick={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}>
               Добавить компанию
+            </button>
+            <button
+              type="button"
+              data-testid="admin-discard-bar"
+              disabled={!dirty || saveBusy}
+              onClick={() => void discardDraft().catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось сбросить черновик"))}
+            >
+              Сбросить
             </button>
             <button type="button" className="primary" data-testid="admin-save-bar" disabled={!dirty || saveBusy} onClick={() => void saveToGithub().catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось сохранить"))}>
               Сохранить
@@ -633,7 +695,27 @@ export function App() {
         </div>
       ) : null}
 
-      <main className="stage">
+      <main className={admin && structureOpen ? "stage with-structure" : "stage"}>
+        {admin && structureOpen ? (
+          <StructurePanel
+            units={units}
+            employees={employees}
+            onClose={() => setStructureOpen(false)}
+            onAddCompany={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}
+            onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
+            onAddChild={addChild}
+            onDeleteUnit={askDeleteUnit}
+            onReorderUnit={(id, direction) => {
+              mutate((draft) => reorderUnit(draft, id, direction));
+              setFitSignal((value) => value + 1);
+            }}
+            onEditEmployee={(id) => {
+              setSelectedId(id);
+              setPanel({ kind: "employee-form", mode: "edit", id });
+            }}
+            onDeleteEmployee={askDeleteEmployee}
+          />
+        ) : null}
         <OrgChart
           layout={layout}
           units={units}
@@ -658,6 +740,10 @@ export function App() {
           }}
           onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
           onAddChild={addChild}
+          onDeleteUnit={(id) => {
+            const unit = units.find((item) => item.id === id);
+            if (unit) askDeleteUnit(unit);
+          }}
         />
         {panel?.kind === "employee" && selected ? (
           <EmployeeCard
@@ -680,6 +766,14 @@ export function App() {
             units={units}
             employees={employees}
             presetUnitId={panel.mode === "create" ? panel.unitId : undefined}
+            photoUrl={
+              panel.mode === "edit"
+                ? (() => {
+                    const photoId = employees.find((item) => item.id === panel.id)?.photoId;
+                    return photoId ? photoUrls[photoId] : undefined;
+                  })()
+                : undefined
+            }
             onCancel={() => setPanel(null)}
             onSubmit={(draft) => saveEmployee(panel.mode, panel.mode === "edit" ? panel.id : null, draft)}
           />
@@ -720,6 +814,7 @@ export function App() {
               applyDocument(imported, true);
               setToast("Структура импортирована в черновик");
             }}
+            onDiscard={discardDraft}
           />
         ) : null}
       </main>
@@ -730,6 +825,18 @@ export function App() {
         </div>
       ) : null}
       {tokenOpen ? <TokenModal onClose={() => setTokenOpen(false)} onSubmit={ensureAdminSession} /> : null}
+      {deletingUnit ? (
+        <DeleteUnitDialog
+          unit={deletingUnit}
+          nestedUnits={deletingCounts.units}
+          employees={deletingCounts.employees}
+          targets={reparentTargets(deletingUnit, units)}
+          busy={confirmBusy}
+          onCancel={() => setUnitDeleteId(null)}
+          onCascade={() => applyUnitDelete(deletingUnit, { mode: "cascade" })}
+          onReparent={(targetId) => applyUnitDelete(deletingUnit, { mode: "reparent", targetId })}
+        />
+      ) : null}
       {confirm ? (
         <ConfirmDialog
           title={confirm.title}
