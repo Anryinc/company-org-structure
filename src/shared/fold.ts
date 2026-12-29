@@ -1,4 +1,4 @@
-/** Case-fold Russian and Latin text so search does not depend on SQLite's ASCII-only lower(). */
+/** Case-fold Russian and Latin text so search ignores case and yo/ye differences. */
 export function fold(value: string): string {
   return value
     .trim()

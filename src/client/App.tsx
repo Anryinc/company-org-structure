@@ -1,11 +1,41 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AuditEntryDTO, EmployeeDTO, OrgResponse, SearchHitDTO, SearchResponse, SessionResponse, UnitDTO, UnitType } from "../shared/types.js";
-import { ApiError, api, setCsrf } from "./api.js";
-import { AuditList, ConfirmDialog, EmployeeCard, EmployeeForm, LoginModal, PasswordModal, UnitForm } from "./components/Panels.js";
+import { decryptBytes, decryptJson, decryptJsonWithKey, encryptBytes, encryptJson, parseEnvelope } from "../crypto/envelope.js";
+import { base64ToBytes } from "../crypto/bytes.js";
+import { exportCsv, exportJson, importCsv, importJson } from "../data/import-export.js";
+import { hydrateOrg } from "../data/hydrate.js";
+import {
+  cloneDocument,
+  createEmployee,
+  createUnit,
+  deleteEmployee,
+  deleteUnit,
+  ModelError,
+  setEmployeePhoto,
+  setEmployeeSkills,
+  unitContents,
+  updateEmployee,
+  updateUnit,
+} from "../data/model.js";
+import { searchEmployees } from "../data/search.js";
+import {
+  buildCommitPlan,
+  commitPlan,
+  ConflictError,
+  DATA_PATH,
+  githubConfigFromEnv,
+  photoPath,
+  readBranchSha,
+  readRepoFile,
+} from "../github/commit.js";
+import { parseOrgDocument } from "../shared/schema.js";
+import type { EmployeeDTO, OrgDocument, SearchHitDTO, UnitDTO, UnitType } from "../shared/types.js";
+import { ConfirmDialog, EmployeeCard, EmployeeForm, TokenModal, ToolsDrawer, UnitForm, type EmployeeDraft } from "./components/Panels.js";
 import { OrgChart } from "./components/OrgChart.js";
-import { isStaticDemo } from "./demo-flag.js";
-import { CHILD_KIND } from "./format.js";
+import { UnlockScreen } from "./components/Unlock.js";
+import { adminHref, appBase, CHILD_KIND, isAdminPath, isEmbedMode, viewerHref } from "./format.js";
+import { clearRememberedKey, loadRememberedKey, saveRememberedKey } from "./keystore.js";
 import { activeDepth, buildLayout, expansionFor, setsEqual, type DepthLevel } from "./layout.js";
+import { photoMime, processPhoto } from "./photos.js";
 
 type Panel =
   | { kind: "employee"; id: string }
@@ -13,9 +43,9 @@ type Panel =
   | { kind: "employee-form"; mode: "edit"; id: string }
   | { kind: "unit-form"; mode: "create"; unitType: UnitType; parentId: string | null }
   | { kind: "unit-form"; mode: "edit"; id: string }
-  | { kind: "audit" };
+  | { kind: "tools" };
 
-type ConfirmState = { title: string; text: string; run: () => Promise<void> };
+type ConfirmState = { title: string; text: string; confirmLabel?: string; run: () => Promise<void> };
 
 const DEPTHS: Array<{ id: DepthLevel; label: string; testId: string }> = [
   { id: "departments", label: "Департаменты", testId: "depth-departments" },
@@ -23,12 +53,21 @@ const DEPTHS: Array<{ id: DepthLevel; label: string; testId: string }> = [
   { id: "employees", label: "Сотрудники", testId: "depth-employees" },
 ];
 
+const TOKEN_KEY = "org.github.token";
+
 export function App() {
+  const embed = isEmbedMode();
+  const adminRoute = isAdminPath();
+  const [unlocked, setUnlocked] = useState(false);
+  const [unlockBusy, setUnlockBusy] = useState(true);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [documentState, setDocumentState] = useState<OrgDocument | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [units, setUnits] = useState<UnitDTO[]>([]);
   const [employees, setEmployees] = useState<EmployeeDTO[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loginName, setLoginName] = useState<string | null>(null);
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [pendingPhotos, setPendingPhotos] = useState<Record<string, Uint8Array>>({});
+  const [deletedPhotos, setDeletedPhotos] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [fitSignal, setFitSignal] = useState(0);
@@ -36,8 +75,8 @@ export function App() {
   const [focusSerial, setFocusSerial] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [loginOpen, setLoginOpen] = useState(false);
-  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
   const [toast, setToast] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -45,75 +84,124 @@ export function App() {
   const [searchSkills, setSearchSkills] = useState(false);
   const [results, setResults] = useState<SearchHitDTO[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searching, setSearching] = useState(false);
   const [activeResult, setActiveResult] = useState(0);
-  const [audit, setAudit] = useState<AuditEntryDTO[]>([]);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
+  const keyRef = useRef<CryptoKey | null>(null);
+  const saltRef = useRef<Uint8Array | null>(null);
+  const iterationsRef = useRef(600_000);
+  const baseShaRef = useRef<string | null>(null);
   const [resultsBox, setResultsBox] = useState<{ top: number; left: number; width: number } | null>(null);
 
-  const loadOrg = useCallback(async () => {
-    const data = await api<OrgResponse>("/api/org");
-    setUnits(data.units);
-    setEmployees(data.employees);
+  const applyDocument = useCallback((next: OrgDocument, markDirty: boolean) => {
+    const hydrated = hydrateOrg(next);
+    setDocumentState(next);
+    setUnits(hydrated.units);
+    setEmployees(hydrated.employees);
     if (!ready.current) {
-      setExpanded(expansionFor("departments", data.units));
+      setExpanded(expansionFor("departments", hydrated.units));
       setFitSignal((value) => value + 1);
       ready.current = true;
     }
-    return data;
+    if (markDirty) setDirty(true);
   }, []);
+
+  const loadPhotos = useCallback(async (doc: OrgDocument, key: CryptoKey) => {
+    const next: Record<string, string> = {};
+    for (const employee of doc.employees) {
+      if (!employee.photoId) continue;
+      try {
+        const response = await fetch(`${appBase()}data/photos/${employee.photoId}.enc`);
+        if (!response.ok) continue;
+        const envelope = parseEnvelope(await response.json());
+        const bytes = await decryptBytes(envelope, key);
+        const blob = new Blob([bytes.slice()], { type: photoMime(bytes) });
+        next[employee.photoId] = URL.createObjectURL(blob);
+      } catch {
+        // Skip a broken photo and keep initials.
+      }
+    }
+    setPhotoUrls((prev) => {
+      for (const url of Object.values(prev)) URL.revokeObjectURL(url);
+      return next;
+    });
+  }, []);
+
+  const unlockWithPassphrase = useCallback(
+    async (passphrase: string, remember: boolean) => {
+      setUnlockBusy(true);
+      setUnlockError(null);
+      try {
+        const envelope = parseEnvelope(await fetchEnvelope());
+        const decrypted = await decryptJson<unknown>(envelope, passphrase);
+        const parsed = parseOrgDocument(decrypted.value);
+        keyRef.current = decrypted.key;
+        saltRef.current = decrypted.salt;
+        iterationsRef.current = envelope.iterations;
+        applyDocument(parsed, false);
+        await loadPhotos(parsed, decrypted.key);
+        if (remember) await saveRememberedKey(decrypted.key);
+        else await clearRememberedKey();
+        setUnlocked(true);
+        if (adminRoute && !sessionStorage.getItem(TOKEN_KEY)) setTokenOpen(true);
+      } catch (err) {
+        setUnlockError(err instanceof Error ? err.message : "Не удалось открыть справочник");
+      } finally {
+        setUnlockBusy(false);
+      }
+    },
+    [adminRoute, applyDocument, loadPhotos],
+  );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const me = await api<SessionResponse>("/api/auth/me");
+        const remembered = await loadRememberedKey();
+        if (!remembered || cancelled) {
+          setUnlockBusy(false);
+          return;
+        }
+        const envelope = parseEnvelope(await fetchEnvelope());
+        const value = await decryptJsonWithKey<unknown>(envelope, remembered);
+        const parsed = parseOrgDocument(value);
         if (cancelled) return;
-        setCsrf(me.csrfToken);
-        setLoginName(me.user?.login ?? null);
-        if (isStaticDemo && wantsAdminPath() && !me.user) setLoginOpen(true);
-        await loadOrg();
-      } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Не удалось загрузить структуру");
+        keyRef.current = remembered;
+        saltRef.current = base64ToBytes(envelope.salt);
+        iterationsRef.current = envelope.iterations;
+        applyDocument(parsed, false);
+        await loadPhotos(parsed, remembered);
+        setUnlocked(true);
+        if (adminRoute && !sessionStorage.getItem(TOKEN_KEY)) setTokenOpen(true);
+      } catch {
+        await clearRememberedKey();
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setUnlockBusy(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadOrg]);
+  }, [adminRoute, applyDocument, loadPhotos]);
 
   useEffect(() => {
     const text = query.trim();
     if (!text) {
       setResults([]);
       setSearchOpen(false);
-      setSearching(false);
       return;
     }
-    setSearching(true);
     const handle = window.setTimeout(() => {
-      const params = new URLSearchParams({ q: text });
-      if (companyId) params.set("companyId", companyId);
-      if (searchSkills) params.set("skills", "1");
-      api<SearchResponse>(`/api/search?${params.toString()}`)
-        .then((data) => {
-          setResults(data.results);
-          setSearchOpen(true);
-          setActiveResult(0);
-        })
-        .catch((err: unknown) => {
-          setResults([]);
-          setToast(err instanceof Error ? err.message : "Поиск не удался");
-        })
-        .finally(() => setSearching(false));
-    }, 200);
+      setResults(searchEmployees(employees, text, { companyId, skillsOnly: searchSkills }));
+      setSearchOpen(true);
+      setActiveResult(0);
+    }, 120);
     return () => window.clearTimeout(handle);
-  }, [query, companyId, searchSkills]);
+  }, [query, companyId, searchSkills, employees]);
 
   useLayoutEffect(() => {
     if (!searchOpen) {
@@ -126,11 +214,7 @@ export function App() {
       if (!search || !toolbar) return;
       const searchBox = search.getBoundingClientRect();
       const toolbarBox = toolbar.getBoundingClientRect();
-      setResultsBox({
-        top: toolbarBox.bottom + 6,
-        left: searchBox.left,
-        width: searchBox.width,
-      });
+      setResultsBox({ top: toolbarBox.bottom + 6, left: searchBox.left, width: searchBox.width });
     };
     place();
     window.addEventListener("resize", place);
@@ -139,27 +223,13 @@ export function App() {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [searchOpen, results, searching, searchSkills]);
-
-  useEffect(() => {
-    if (panel?.kind !== "audit") return;
-    let cancelled = false;
-    api<{ entries: AuditEntryDTO[] }>("/api/admin/audit?limit=40")
-      .then((data) => {
-        if (!cancelled) setAudit(data.entries);
-      })
-      .catch((err: unknown) => setToast(err instanceof Error ? err.message : "Журнал недоступен"));
-    return () => {
-      cancelled = true;
-    };
-  }, [panel]);
+  }, [searchOpen, results, searchSkills]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSearchOpen(false);
-        setLoginOpen(false);
-        setPasswordOpen(false);
+        setTokenOpen(false);
         setConfirm(null);
         setPanel(null);
       }
@@ -183,27 +253,21 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const handle = window.setTimeout(() => setToast(null), 3200);
+    const handle = window.setTimeout(() => setToast(null), 3600);
     return () => window.clearTimeout(handle);
   }, [toast]);
 
-  const layout = useMemo(
-    () => buildLayout({ units, employees, expanded, companyId }),
-    [units, employees, expanded, companyId],
-  );
+  const layout = useMemo(() => buildLayout({ units, employees, expanded, companyId }), [units, employees, expanded, companyId]);
   const depth = activeDepth(expanded, units);
   const companies = units.filter((unit) => unit.type === "company").slice().sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ru"));
-  const admin = Boolean(loginName);
-  const seenAdmin = useRef<boolean | null>(null);
-  useEffect(() => {
-    if (seenAdmin.current === null) {
-      seenAdmin.current = admin;
-      return;
-    }
-    if (seenAdmin.current === admin) return;
-    seenAdmin.current = admin;
-    setFitSignal((value) => value + 1);
-  }, [admin]);
+  const admin = Boolean(adminRoute && token && unlocked);
+
+  function mutate(recipe: (draft: OrgDocument) => void) {
+    if (!documentState) return;
+    const next = cloneDocument(documentState);
+    recipe(next);
+    applyDocument(next, true);
+  }
 
   function focusEmployee(employee: EmployeeDTO) {
     if (companyId && employee.companyId !== companyId) setCompanyId(employee.companyId);
@@ -225,20 +289,6 @@ export function App() {
     setQuery("");
   }
 
-  function openEmployee(id: string) {
-    const employee = employees.find((item) => item.id === id);
-    if (!employee) return;
-    setSelectedId(id);
-    setPanel({ kind: "employee", id });
-    setFocusKey(`employee:${id}`);
-  }
-
-  async function refresh(parentId?: string | null) {
-    await loadOrg();
-    if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
-    setFitSignal((value) => value + 1);
-  }
-
   function chooseDepth(level: DepthLevel) {
     const target = expansionFor(level, units);
     setExpanded(setsEqual(expanded, target) ? new Set() : target);
@@ -253,77 +303,51 @@ export function App() {
     else setPanel({ kind: "unit-form", mode: "create", unitType: child, parentId: id });
   }
 
-  async function saveUnit(mode: "create" | "edit", unitType: UnitType, id: string | null, draft: { name: string; parentId: string | null }) {
-    if (mode === "create") {
-      await api("/api/admin/units", {
-        method: "POST",
-        body: JSON.stringify({ type: unitType, name: draft.name, parentId: draft.parentId }),
-      });
-    } else if (id) {
-      await api(`/api/admin/units/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: draft.name, parentId: draft.parentId }),
-      });
-    }
-    await refresh(draft.parentId);
-    setPanel(null);
-    setToast("Блок сохранён");
-  }
-
-  async function saveEmployee(
-    mode: "create" | "edit",
-    id: string | null,
-    draft: {
-      fullName: string;
-      position: string;
-      email: string | null;
-      telegram: string | null;
-      legalEntity: string;
-      unitId: string;
-      managerId: string | null;
-      file: File | null;
-      removePhoto: boolean;
-    },
-  ) {
-    const payload = {
-      fullName: draft.fullName,
-      position: draft.position,
-      email: draft.email,
-      telegram: draft.telegram,
-      legalEntity: draft.legalEntity,
-      unitId: draft.unitId,
-      managerId: draft.managerId,
-    };
+  async function saveEmployee(mode: "create" | "edit", id: string | null, draft: EmployeeDraft) {
+    if (!documentState) return;
+    const next = cloneDocument(documentState);
     let employeeId = id;
     if (mode === "create") {
-      const created = await api<EmployeeDTO>("/api/admin/employees", { method: "POST", body: JSON.stringify(payload) });
-      employeeId = created.id;
+      employeeId = createEmployee(next, draft).id;
     } else if (id) {
-      await api(`/api/admin/employees/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      updateEmployee(next, id, draft);
     }
     if (!employeeId) return;
+    setEmployeeSkills(next, employeeId, draft.skills);
     if (draft.file) {
-      const form = new FormData();
-      form.set("photo", draft.file);
-      await api(`/api/admin/employees/${employeeId}/photo`, { method: "POST", body: form });
+      const bytes = await processPhoto(draft.file);
+      const photoId = crypto.randomUUID();
+      const previous = setEmployeePhoto(next, employeeId, photoId);
+      setPendingPhotos((prev) => ({ ...prev, [photoId]: bytes }));
+      const url = URL.createObjectURL(new Blob([bytes.slice()], { type: photoMime(bytes) }));
+      setPhotoUrls((prev) => ({ ...prev, [photoId]: url }));
+      if (previous) setDeletedPhotos((prev) => [...prev, previous]);
     } else if (draft.removePhoto) {
-      await api(`/api/admin/employees/${employeeId}/photo`, { method: "DELETE", body: JSON.stringify({}) });
+      const previous = setEmployeePhoto(next, employeeId, null);
+      if (previous) setDeletedPhotos((prev) => [...prev, previous]);
     }
-    await refresh(draft.unitId);
+    applyDocument(next, true);
     setSelectedId(employeeId);
     setPanel({ kind: "employee", id: employeeId });
-    setToast("Карточка сохранена");
+    setToast("Карточка изменена. Сохраните коммит, чтобы опубликовать.");
   }
 
   function askDeleteUnit(unit: UnitDTO) {
+    if (!documentState) return;
+    const counts = unitContents(documentState, unit.id);
     setConfirm({
       title: `Удалить «${unit.name}»?`,
-      text: "Если внутри есть вложенные блоки или сотрудники, они будут удалены вместе с фотографиями. Это действие нельзя отменить.",
+      text:
+        counts.units > 0 || counts.employees > 0
+          ? "Внутри есть вложенные блоки или сотрудники. Они будут удалены вместе с фотографиями."
+          : "Блок будет удалён после сохранения.",
       run: async () => {
-        await api(`/api/admin/units/${unit.id}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) });
-        await refresh();
+        mutate((draft) => {
+          const photos = deleteUnit(draft, unit.id, true);
+          setDeletedPhotos((prev) => [...prev, ...photos]);
+        });
         setPanel(null);
-        setToast("Блок удалён");
+        setToast("Блок удалён в черновике");
       },
     });
   }
@@ -331,28 +355,133 @@ export function App() {
   function askDeleteEmployee(employee: EmployeeDTO) {
     setConfirm({
       title: `Удалить ${employee.fullName}?`,
-      text: "Карточка и фото будут удалены. У подчинённых это поле руководителя очистится.",
+      text: "Карточка и фото будут удалены. У подчинённых поле руководителя очистится.",
       run: async () => {
-        await api(`/api/admin/employees/${employee.id}`, { method: "DELETE", body: JSON.stringify({}) });
-        await refresh();
+        mutate((draft) => {
+          const photoId = deleteEmployee(draft, employee.id);
+          if (photoId) setDeletedPhotos((prev) => [...prev, photoId]);
+        });
         setPanel(null);
         setSelectedId(null);
-        setToast("Сотрудник удалён");
+        setToast("Сотрудник удалён в черновике");
       },
     });
+  }
+
+  async function ensureAdminSession(nextToken: string) {
+    const config = githubConfigFromEnv();
+    const sha = await readBranchSha(config, nextToken);
+    const raw = await readRepoFile(config, nextToken, DATA_PATH);
+    const envelope = parseEnvelope(JSON.parse(raw) as unknown);
+    if (!keyRef.current) throw new Error("Сначала откройте справочник парольной фразой");
+    const parsed = parseOrgDocument(await decryptJsonWithKey(envelope, keyRef.current));
+    sessionStorage.setItem(TOKEN_KEY, nextToken);
+    setToken(nextToken);
+    baseShaRef.current = sha;
+    saltRef.current = base64ToBytes(envelope.salt);
+    iterationsRef.current = envelope.iterations;
+    applyDocument(parsed, false);
+    await loadPhotos(parsed, keyRef.current);
+    setDirty(false);
+    setPendingPhotos({});
+    setDeletedPhotos([]);
+    setTokenOpen(false);
+    setToast("Админка открыта. Правки публикуются коммитом в main.");
+  }
+
+  async function saveToGithub(nextPassphrase?: string) {
+    if (!documentState || !keyRef.current || !saltRef.current) throw new Error("Нет открытых данных");
+    if (!token) throw new Error("Нужен токен GitHub");
+    setSaveBusy(true);
+    setSaveStatus("Готовим зашифрованный коммит…");
+    try {
+      const config = githubConfigFromEnv();
+      const sha = baseShaRef.current ?? (await readBranchSha(config, token));
+      const previousKey = keyRef.current;
+      let key = previousKey;
+      let salt = saltRef.current;
+      const iterations = iterationsRef.current;
+      if (nextPassphrase) {
+        const rotated = await encryptJson(documentState, nextPassphrase, { iterations });
+        key = rotated.key;
+        salt = rotated.salt;
+        keyRef.current = key;
+        saltRef.current = salt;
+        await clearRememberedKey();
+      }
+      const org = nextPassphrase
+        ? (await encryptJson(documentState, nextPassphrase, { iterations, salt })).envelope
+        : await encryptBytes(new TextEncoder().encode(JSON.stringify(documentState)), key, salt, iterations);
+      const photos = [];
+      for (const employee of documentState.employees) {
+        if (!employee.photoId) continue;
+        const pending = pendingPhotos[employee.photoId];
+        if (pending) {
+          photos.push({ id: employee.photoId, envelope: await encryptBytes(pending, key, salt, iterations) });
+        } else if (nextPassphrase) {
+          const response = await fetch(`${appBase()}data/photos/${employee.photoId}.enc`);
+          if (!response.ok) continue;
+          const old = parseEnvelope(await response.json());
+          const bytes = await decryptBytes(old, previousKey);
+          photos.push({ id: employee.photoId, envelope: await encryptBytes(bytes, key, salt, iterations) });
+        }
+      }
+      const needles = [
+        ...documentState.employees.map((employee) => employee.fullName),
+        ...documentState.employees.map((employee) => employee.email ?? ""),
+        ...documentState.units.map((unit) => unit.name),
+      ];
+      const plan = buildCommitPlan({
+        message: nextPassphrase ? "Сменить парольную фразу и перешифровать оргструктуру" : dirtyMessage(documentState),
+        baseSha: sha,
+        orgEnvelope: org,
+        photos,
+        deletedPhotoIds: deletedPhotos,
+        plaintextNeedles: needles,
+      });
+      const result = await commitPlan(config, token, plan);
+      baseShaRef.current = result.sha;
+      setDirty(false);
+      setPendingPhotos({});
+      setDeletedPhotos([]);
+      setSaveStatus("Коммит отправлен. Сайт на GitHub Pages обновится примерно через минуту.");
+      setToast("Сохранено. Pages обновится примерно через минуту.");
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        setSaveStatus(err.message);
+        throw err;
+      }
+      throw err;
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
+  function download(name: string, text: string, type: string) {
+    const blob = new Blob([text], { type });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   const selected = employees.find((item) => item.id === (panel?.kind === "employee" ? panel.id : panel?.kind === "employee-form" && panel.mode === "edit" ? panel.id : selectedId));
   const editUnit = panel?.kind === "unit-form" && panel.mode === "edit" ? units.find((unit) => unit.id === panel.id) : undefined;
 
+  if (!unlocked) {
+    return <UnlockScreen busy={unlockBusy} error={unlockError} onUnlock={unlockWithPassphrase} />;
+  }
+
   return (
-    <div className="app">
+    <div className={embed ? "app embed" : "app"}>
       <header className="topbar">
         <div className="brand">
           <span className="mark" aria-hidden="true" />
           <div>
-            <p className="kicker">{isStaticDemo ? "Демонстрационный справочник" : "Внутренний справочник"}</p>
-            <h1>Оргструктура</h1>
+            <p className="kicker">Finframe · Оргструктура</p>
+            <h1>{adminRoute ? "Админка" : "Справочник команд"}</h1>
           </div>
         </div>
         <div className="search" ref={searchWrapRef}>
@@ -388,12 +517,7 @@ export function App() {
               }}
             />
             <label className="skill-toggle">
-              <input
-                type="checkbox"
-                data-testid="search-skills"
-                checked={searchSkills}
-                onChange={(event) => setSearchSkills(event.target.checked)}
-              />
+              <input type="checkbox" data-testid="search-skills" checked={searchSkills} onChange={(event) => setSearchSkills(event.target.checked)} />
               Искать по навыкам
             </label>
           </div>
@@ -402,14 +526,9 @@ export function App() {
               id="search-results"
               role="listbox"
               className="search-results"
-              style={
-                resultsBox
-                  ? { top: resultsBox.top, left: resultsBox.left, width: resultsBox.width }
-                  : { visibility: "hidden" }
-              }
+              style={resultsBox ? { top: resultsBox.top, left: resultsBox.left, width: resultsBox.width } : { visibility: "hidden" }}
             >
-              {searching ? <li className="muted">Ищем…</li> : null}
-              {!searching && results.length === 0 ? <li className="muted">Никого не нашли</li> : null}
+              {results.length === 0 ? <li className="muted">Никого не нашли</li> : null}
               {results.map((item, index) => (
                 <li key={item.id} id={`search-opt-${index}`} role="option" aria-selected={index === activeResult}>
                   <button type="button" onMouseEnter={() => setActiveResult(index)} onClick={() => focusEmployee(item)}>
@@ -426,58 +545,60 @@ export function App() {
           ) : null}
         </div>
         <div className="session">
-          {loginName ? (
-            <>
-              <span className="who">{loginName}</span>
-              <button type="button" onClick={() => setPanel({ kind: "audit" })}>
-                Журнал
-              </button>
-              {isStaticDemo ? null : (
-                <button type="button" onClick={() => setPasswordOpen(true)}>
-                  Пароль
+          {adminRoute ? (
+            admin ? (
+              <>
+                <button type="button" data-testid="admin-tools-open" onClick={() => setPanel({ kind: "tools" })}>
+                  Данные
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  void api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) })
-                    .then(() => api<SessionResponse>("/api/auth/me"))
-                    .then((me) => {
-                      setCsrf(me.csrfToken);
-                      setLoginName(null);
-                      setPanel(null);
-                      setToast("Вы вышли из режима администратора");
-                    })
-                    .catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось выйти"));
-                }}
-              >
-                Выйти
+                <button
+                  type="button"
+                  onClick={() => {
+                    sessionStorage.removeItem(TOKEN_KEY);
+                    setToken(null);
+                    setPanel(null);
+                    setToast("Токен удалён из этой вкладки");
+                  }}
+                >
+                  Выйти
+                </button>
+              </>
+            ) : (
+              <button type="button" className="primary" data-testid="admin-login" onClick={() => setTokenOpen(true)}>
+                Токен GitHub
               </button>
-            </>
-          ) : (
-            <button type="button" className="primary" data-testid="login-open" onClick={() => setLoginOpen(true)}>
-              Войти
-            </button>
+            )
+          ) : embed ? null : (
+            <a className="text-link" href={adminHref()}>
+              Админка
+            </a>
           )}
+          {adminRoute ? (
+            <a className="text-link" href={viewerHref()}>
+              К схеме
+            </a>
+          ) : null}
         </div>
       </header>
 
       <div className="toolbar" ref={toolbarRef}>
         <div className="depth" role="group" aria-label="Глубина структуры">
           {DEPTHS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={item.testId}
-              aria-pressed={depth === item.id}
-              onClick={() => chooseDepth(item.id)}
-            >
+            <button key={item.id} type="button" data-testid={item.testId} aria-pressed={depth === item.id} onClick={() => chooseDepth(item.id)}>
               {item.label}
             </button>
           ))}
         </div>
         <div className="chips" role="group" aria-label="Фильтр по компании">
-          <button type="button" data-testid="company-all" aria-pressed={companyId === null} onClick={() => { setCompanyId(null); setFitSignal((value) => value + 1); }}>
+          <button
+            type="button"
+            data-testid="company-all"
+            aria-pressed={companyId === null}
+            onClick={() => {
+              setCompanyId(null);
+              setFitSignal((value) => value + 1);
+            }}
+          >
             Все компании
           </button>
           {companies.map((company) => (
@@ -495,78 +616,54 @@ export function App() {
             </button>
           ))}
         </div>
-        <p className="hint view-hint">Колёсико меняет масштаб, перетаскивание фона — положение схемы.</p>
+        {embed ? null : <p className="hint view-hint">Колёсико меняет масштаб, перетаскивание фона — положение схемы.</p>}
       </div>
-
-      {isStaticDemo ? (
-        <div className="demobar" data-testid="demo-banner">
-          <span>Демо-режим GitHub Pages: данные хранятся только в вашем браузере</span>
-          <button
-            type="button"
-            data-testid="demo-reset"
-            onClick={() => {
-              void api("/api/demo/reset", { method: "POST", body: JSON.stringify({}) })
-                .then(() => loadOrg())
-                .then(() => {
-                  setPanel(null);
-                  setSelectedId(null);
-                  setFitSignal((value) => value + 1);
-                  setToast("Демо-данные сброшены");
-                })
-                .catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось сбросить демо"));
-            }}
-          >
-            Сбросить демо
-          </button>
-        </div>
-      ) : null}
 
       {admin ? (
         <div className="adminbar">
-          <span>{isStaticDemo ? "Демо-режим администратора" : "Режим администратора"}</span>
-          <button type="button" onClick={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}>
-            Добавить компанию
-          </button>
+          <span>{dirty ? "Есть несохранённые правки" : "Режим администратора"}</span>
+          <div className="session">
+            <button type="button" onClick={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}>
+              Добавить компанию
+            </button>
+            <button type="button" className="primary" data-testid="admin-save-bar" disabled={!dirty || saveBusy} onClick={() => void saveToGithub().catch((err: unknown) => setToast(err instanceof Error ? err.message : "Не удалось сохранить"))}>
+              Сохранить
+            </button>
+          </div>
         </div>
       ) : null}
 
-      <main className="stage" aria-busy={loading}>
-        {loading ? <div className="empty"><h2>Собираем структуру…</h2></div> : null}
-        {loadError ? (
-          <div className="empty">
-            <h2>Не удалось открыть структуру</h2>
-            <p>{loadError}</p>
-            <button type="button" className="primary" onClick={() => window.location.reload()}>
-              Повторить
-            </button>
-          </div>
-        ) : null}
-        {!loading && !loadError ? (
-          <OrgChart
-            layout={layout}
-            units={units}
-            selectedId={selectedId}
-            focusKey={focusKey}
-            focusSerial={focusSerial}
-            fitSignal={fitSignal}
-            admin={admin}
-            onToggle={(id) => {
-              setExpanded((prev) => {
-                const next = new Set(prev);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
-                return next;
-              });
-            }}
-            onOpenEmployee={openEmployee}
-            onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
-            onAddChild={addChild}
-          />
-        ) : null}
+      <main className="stage">
+        <OrgChart
+          layout={layout}
+          units={units}
+          selectedId={selectedId}
+          focusKey={focusKey}
+          focusSerial={focusSerial}
+          fitSignal={fitSignal}
+          admin={admin}
+          photoUrls={photoUrls}
+          onToggle={(id) => {
+            setExpanded((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            });
+          }}
+          onOpenEmployee={(id) => {
+            setSelectedId(id);
+            setPanel({ kind: "employee", id });
+            setFocusKey(`employee:${id}`);
+          }}
+          onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
+          onAddChild={addChild}
+        />
         {panel?.kind === "employee" && selected ? (
           <EmployeeCard
             employee={selected}
             admin={admin}
+            photoUrl={selected.photoId ? photoUrls[selected.photoId] : undefined}
             onClose={() => setPanel(null)}
             onManager={(id) => {
               const manager = employees.find((item) => item.id === id);
@@ -574,9 +671,6 @@ export function App() {
             }}
             onEdit={() => setPanel({ kind: "employee-form", mode: "edit", id: selected.id })}
             onDelete={() => askDeleteEmployee(selected)}
-            onChanged={(employee) => {
-              setEmployees((prev) => prev.map((item) => (item.id === employee.id ? employee : item)));
-            }}
           />
         ) : null}
         {panel?.kind === "employee-form" ? (
@@ -588,9 +682,6 @@ export function App() {
             presetUnitId={panel.mode === "create" ? panel.unitId : undefined}
             onCancel={() => setPanel(null)}
             onSubmit={(draft) => saveEmployee(panel.mode, panel.mode === "edit" ? panel.id : null, draft)}
-            onChanged={(employee) => {
-              setEmployees((prev) => prev.map((item) => (item.id === employee.id ? employee : item)));
-            }}
           />
         ) : null}
         {panel?.kind === "unit-form" ? (
@@ -601,58 +692,57 @@ export function App() {
             units={units}
             presetParentId={panel.mode === "create" ? panel.parentId : null}
             onCancel={() => setPanel(null)}
-            onSubmit={(draft) =>
-              saveUnit(panel.mode, panel.mode === "create" ? panel.unitType : (editUnit?.type ?? "company"), panel.mode === "edit" ? panel.id : null, draft)
-            }
+            onSubmit={async (draft) => {
+              mutate((next) => {
+                if (panel.mode === "create") createUnit(next, panel.unitType, draft);
+                else if (editUnit) updateUnit(next, editUnit.id, draft);
+              });
+              setPanel(null);
+              setFitSignal((value) => value + 1);
+              setToast("Блок изменён. Сохраните коммит, чтобы опубликовать.");
+            }}
             onDelete={editUnit ? () => askDeleteUnit(editUnit) : undefined}
           />
         ) : null}
-        {panel?.kind === "audit" ? <AuditList entries={audit} onClose={() => setPanel(null)} /> : null}
+        {panel?.kind === "tools" && documentState ? (
+          <ToolsDrawer
+            dirty={dirty}
+            busy={saveBusy}
+            status={saveStatus}
+            onClose={() => setPanel(null)}
+            onSave={() => saveToGithub()}
+            onRotate={(next) => saveToGithub(next)}
+            onExportJson={() => download("org.json", exportJson(documentState), "application/json")}
+            onExportCsv={() => download("org.csv", exportCsv(documentState), "text/csv")}
+            onImport={async (file) => {
+              const text = await file.text();
+              const imported = file.name.toLowerCase().endsWith(".csv") ? importCsv(text) : importJson(text);
+              applyDocument(imported, true);
+              setToast("Структура импортирована в черновик");
+            }}
+          />
+        ) : null}
       </main>
 
-      {toast ? <div className="toast" role="status">{toast}</div> : null}
-      {loginOpen ? (
-        <LoginModal
-          demo={isStaticDemo}
-          onClose={() => setLoginOpen(false)}
-          onSubmit={async (login, password) => {
-            const session = await api<SessionResponse>("/api/auth/login", {
-              method: "POST",
-              body: JSON.stringify({ login, password }),
-            });
-            setCsrf(session.csrfToken);
-            setLoginName(session.user?.login ?? login);
-            setLoginOpen(false);
-            setToast(isStaticDemo ? "Открыт локальный демо-режим администратора" : "Вы вошли как администратор");
-          }}
-        />
+      {toast ? (
+        <div className="toast" role="status">
+          {toast}
+        </div>
       ) : null}
-      {passwordOpen && !isStaticDemo ? (
-        <PasswordModal
-          onClose={() => setPasswordOpen(false)}
-          onSubmit={async (currentPassword, newPassword) => {
-            const result = await api<{ csrfToken: string }>("/api/admin/password", {
-              method: "POST",
-              body: JSON.stringify({ currentPassword, newPassword }),
-            });
-            setCsrf(result.csrfToken);
-            setPasswordOpen(false);
-            setToast("Пароль обновлён");
-          }}
-        />
-      ) : null}
+      {tokenOpen ? <TokenModal onClose={() => setTokenOpen(false)} onSubmit={ensureAdminSession} /> : null}
       {confirm ? (
         <ConfirmDialog
           title={confirm.title}
           text={confirm.text}
           busy={confirmBusy}
+          confirmLabel={confirm.confirmLabel}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
             setConfirmBusy(true);
             void confirm
               .run()
               .then(() => setConfirm(null))
-              .catch((err: unknown) => setToast(err instanceof ApiError ? err.message : "Не удалось удалить"))
+              .catch((err: unknown) => setToast(err instanceof ModelError ? err.message : "Не удалось выполнить действие"))
               .finally(() => setConfirmBusy(false));
           }}
         />
@@ -661,8 +751,12 @@ export function App() {
   );
 }
 
-function wantsAdminPath(): boolean {
-  const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-  const path = window.location.pathname.replace(/\/$/, "");
-  return path === `${base}/admin` || path.endsWith("/admin");
+async function fetchEnvelope(): Promise<unknown> {
+  const response = await fetch(`${appBase()}data/org.enc.json`, { cache: "no-store" });
+  if (!response.ok) throw new Error("Не удалось загрузить файл структуры");
+  return response.json();
+}
+
+function dirtyMessage(document: OrgDocument): string {
+  return `Обновить оргструктуру: ${document.units.length} блоков, ${document.employees.length} сотрудников`;
 }

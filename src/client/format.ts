@@ -29,27 +29,7 @@ export const PARENT_TYPE: Record<UnitType, UnitType | null> = {
   team: "division",
 };
 
-export const ACCENTS = ["#0f6e68", "#1d4e89", "#a15c38", "#3e6b4f", "#6a4c93"];
-
-export const ACTION_LABEL: Record<string, string> = {
-  "auth.login": "Вход",
-  "auth.logout": "Выход",
-  "auth.login.failure": "Неудачный вход",
-  "auth.login.rate_limited": "Блокировка входа",
-  "auth.password_change": "Смена пароля",
-  "unit.create": "Создание блока",
-  "unit.update": "Изменение блока",
-  "unit.delete": "Удаление блока",
-  "employee.create": "Создание сотрудника",
-  "employee.update": "Изменение сотрудника",
-  "employee.delete": "Удаление сотрудника",
-  "employee.photo": "Обновление фото",
-  "employee.photo_delete": "Удаление фото",
-  "skill.add": "Добавление навыка",
-  "skill.update": "Изменение навыка",
-  "skill.delete": "Удаление навыка",
-  "skill.add.rate_limited": "Блокировка навыков",
-};
+export const ACCENTS = ["#386340", "#2f6b4f", "#3d7a45", "#4d8a52", "#60996A"];
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -71,12 +51,30 @@ export function ancestry(unit: UnitDTO, units: UnitDTO[]): string {
   return names.join(" · ");
 }
 
-export function formatWhen(iso: string): string {
-  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
-}
-
 export function companyAccent(companyId: string | null, units: UnitDTO[]): string {
   const companies = units.filter((unit) => unit.type === "company");
   const index = Math.max(0, companies.findIndex((company) => company.id === companyId));
   return ACCENTS[index % ACCENTS.length] ?? ACCENTS[0]!;
+}
+
+export function appBase(): string {
+  return import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+}
+
+export function isAdminPath(): boolean {
+  const base = appBase().replace(/\/$/, "");
+  const path = window.location.pathname.replace(/\/$/, "");
+  return path === `${base}/admin` || path.endsWith("/admin");
+}
+
+export function isEmbedMode(): boolean {
+  return new URLSearchParams(window.location.search).get("embed") === "1";
+}
+
+export function viewerHref(): string {
+  return `${appBase()}${isEmbedMode() ? "?embed=1" : ""}`;
+}
+
+export function adminHref(): string {
+  return `${appBase()}admin${isEmbedMode() ? "?embed=1" : ""}`;
 }
