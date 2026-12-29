@@ -18,6 +18,7 @@ type Props = {
   onOpenEmployee: (id: string) => void;
   onEditUnit: (id: string) => void;
   onAddChild: (id: string) => void;
+  onDeleteUnit: (id: string) => void;
 };
 
 export function OrgChart({
@@ -33,6 +34,7 @@ export function OrgChart({
   onOpenEmployee,
   onEditUnit,
   onAddChild,
+  onDeleteUnit,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 32, y: 32, scale: 1 });
@@ -211,11 +213,14 @@ export function OrgChart({
                   </button>
                   {admin ? (
                     <span className="node-tools">
-                      <button type="button" aria-label={`Изменить: ${node.unit.name}`} onClick={() => onEditUnit(node.id)}>
+                      <button type="button" data-testid={`unit-edit-${node.id}`} aria-label={`Изменить: ${node.unit.name}`} onClick={() => onEditUnit(node.id)}>
                         Изм.
                       </button>
                       <button type="button" aria-label={`Добавить внутрь: ${node.unit.name}`} onClick={() => onAddChild(node.id)}>
                         +
+                      </button>
+                      <button type="button" data-testid={`unit-delete-${node.id}`} aria-label={`Удалить: ${node.unit.name}`} onClick={() => onDeleteUnit(node.id)}>
+                        Удал.
                       </button>
                     </span>
                   ) : null}

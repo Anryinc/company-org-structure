@@ -114,7 +114,7 @@ export function EmployeeCard({
           <button type="button" className="primary" onClick={onEdit}>
             Редактировать
           </button>
-          <button type="button" className="danger" onClick={onDelete}>
+          <button type="button" className="danger" data-testid="employee-delete" onClick={onDelete}>
             Удалить
           </button>
         </div>
@@ -146,6 +146,7 @@ export function EmployeeForm({
   units,
   employees,
   presetUnitId,
+  photoUrl,
   onCancel,
   onSubmit,
 }: {
@@ -154,6 +155,7 @@ export function EmployeeForm({
   units: UnitDTO[];
   employees: EmployeeDTO[];
   presetUnitId?: string;
+  photoUrl?: string;
   onCancel: () => void;
   onSubmit: (draft: EmployeeDraft) => Promise<void>;
 }) {
@@ -165,8 +167,8 @@ export function EmployeeForm({
   const [legalEntity, setLegalEntity] = useState(employee?.legalEntity ?? "");
   const [unitId, setUnitId] = useState(employee?.unitId ?? presetUnitId ?? teams[0]?.id ?? "");
   const [managerId, setManagerId] = useState(employee?.managerId ?? "");
-  const [managerQuery, setManagerQuery] = useState(employee?.managerName ?? "");
-  const [skills, setSkills] = useState(employee?.skills.map((skill) => skill.label).join(", ") ?? "");
+  const [skillList, setSkillList] = useState(employee?.skills.map((skill) => skill.label) ?? []);
+  const [skillDraft, setSkillDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -183,13 +185,14 @@ export function EmployeeForm({
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  const managerOptions = useMemo(() => {
-    const q = managerQuery.trim().toLocaleLowerCase("ru-RU");
-    return employees
-      .filter((item) => item.id !== employee?.id)
-      .filter((item) => !q || item.fullName.toLocaleLowerCase("ru-RU").includes(q))
-      .slice(0, 8);
-  }, [employees, employee?.id, managerQuery]);
+  const managerOptions = useMemo(
+    () =>
+      employees
+        .filter((item) => item.id !== employee?.id)
+        .slice()
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, "ru")),
+    [employees, employee?.id],
+  );
 
   const entities = useMemo(() => {
     const values = new Set<string>();
@@ -197,6 +200,19 @@ export function EmployeeForm({
     for (const item of employees) if (item.legalEntity) values.add(item.legalEntity);
     return [...values];
   }, [units, employees]);
+
+  function addSkill() {
+    const raw = skillDraft.trim();
+    if (!raw) return;
+    try {
+      const label = normalizeSkillLabel(raw);
+      setSkillList((prev) => (prev.some((item) => item.toLocaleLowerCase("ru-RU") === label.toLocaleLowerCase("ru-RU")) ? prev : [...prev, label]));
+      setSkillDraft("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof SkillError ? err.message : "Проверьте навык");
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -219,7 +235,7 @@ export function EmployeeForm({
     }
     const skillLabels: string[] = [];
     try {
-      for (const part of skills.split(/[,;]/)) {
+      for (const part of [...skillList, skillDraft]) {
         if (!part.trim()) continue;
         skillLabels.push(normalizeSkillLabel(part));
       }
@@ -285,45 +301,15 @@ export function EmployeeForm({
       </label>
       <label>
         Руководитель
-        <input
-          value={managerQuery}
-          onChange={(event) => {
-            setManagerQuery(event.target.value);
-            setManagerId("");
-          }}
-          placeholder="Начните вводить ФИО"
-          autoComplete="off"
-        />
-      </label>
-      {managerQuery && !managerId ? (
-        <ul className="suggest">
+        <select data-testid="employee-manager" value={managerId} onChange={(event) => setManagerId(event.target.value)}>
+          <option value="">Без руководителя</option>
           {managerOptions.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={() => {
-                  setManagerId(item.id);
-                  setManagerQuery(item.fullName);
-                }}
-              >
-                {item.fullName}
-                <span>{item.company}</span>
-              </button>
-            </li>
+            <option key={item.id} value={item.id}>
+              {item.fullName} · {item.company}
+            </option>
           ))}
-          <li>
-            <button
-              type="button"
-              onClick={() => {
-                setManagerId("");
-                setManagerQuery("");
-              }}
-            >
-              Без руководителя
-            </button>
-          </li>
-        </ul>
-      ) : null}
+        </select>
+      </label>
       <label>
         Оформлен
         <input value={legalEntity} onChange={(event) => setLegalEntity(event.target.value)} list="legal-entities" maxLength={200} required />
@@ -333,10 +319,35 @@ export function EmployeeForm({
           <option key={entity} value={entity} />
         ))}
       </datalist>
-      <label>
-        Сильные стороны и навыки
-        <input value={skills} onChange={(event) => setSkills(event.target.value)} placeholder="через запятую" />
-      </label>
+      <div className="skill-editor">
+        <span>Сильные стороны и навыки</span>
+        <ul className="skill-list">
+          {skillList.map((skill) => (
+            <li key={skill} className="skill-chip">
+              <span>{skill}</span>
+              <button type="button" aria-label={`Удалить навык ${skill}`} onClick={() => setSkillList((prev) => prev.filter((item) => item !== skill))}>
+                Удалить
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="skill-add">
+          <input
+            data-testid="employee-skill-input"
+            value={skillDraft}
+            onChange={(event) => setSkillDraft(event.target.value)}
+            placeholder="Новый навык"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              addSkill();
+            }}
+          />
+          <button type="button" onClick={addSkill}>
+            Добавить
+          </button>
+        </div>
+      </div>
       <p className="hint">Компания, отдел и департамент берутся из выбранной команды.</p>
       <label className="file">
         Фото
@@ -350,11 +361,11 @@ export function EmployeeForm({
         />
       </label>
       {preview ? <img className="preview" src={preview} alt="Предпросмотр фото" /> : null}
+      {!preview && photoUrl && !removePhoto ? <img className="preview" src={photoUrl} alt="Текущее фото" /> : null}
       {employee?.photoId && !preview ? (
-        <label className="check">
-          <input type="checkbox" checked={removePhoto} onChange={(event) => setRemovePhoto(event.target.checked)} />
-          Удалить текущее фото
-        </label>
+        <button type="button" className="danger" data-testid="employee-remove-photo" onClick={() => setRemovePhoto(true)}>
+          {removePhoto ? "Фото будет удалено" : "Удалить фото"}
+        </button>
       ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="drawer-actions">
@@ -451,7 +462,7 @@ export function UnitForm({
           Отмена
         </button>
         {onDelete ? (
-          <button type="button" className="danger" onClick={onDelete}>
+          <button type="button" className="danger" data-testid="unit-delete" onClick={onDelete}>
             Удалить
           </button>
         ) : null}
@@ -535,11 +546,11 @@ export function ConfirmDialog({
 }) {
   return (
     <div className="modal-scrim">
-      <div className="modal" role="alertdialog" aria-labelledby="confirm-title">
+      <div className="modal" role="alertdialog" aria-labelledby="confirm-title" data-testid="confirm-dialog">
         <h2 id="confirm-title">{title}</h2>
         <p>{text}</p>
         <div className="drawer-actions">
-          <button type="button" className="danger" onClick={onConfirm} disabled={busy}>
+          <button type="button" className="danger" data-testid="confirm-accept" onClick={onConfirm} disabled={busy}>
             {busy ? "Выполняем…" : confirmLabel}
           </button>
           <button type="button" onClick={onCancel}>
@@ -561,6 +572,7 @@ export function ToolsDrawer({
   onExportJson,
   onExportCsv,
   onImport,
+  onDiscard,
 }: {
   dirty: boolean;
   busy: boolean;
@@ -571,6 +583,7 @@ export function ToolsDrawer({
   onExportJson: () => void;
   onExportCsv: () => void;
   onImport: (file: File) => Promise<void>;
+  onDiscard: () => Promise<void>;
 }) {
   const [nextPass, setNextPass] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -591,6 +604,9 @@ export function ToolsDrawer({
       <div className="drawer-actions">
         <button type="button" className="primary" data-testid="admin-save" disabled={!dirty || busy} onClick={() => void onSave()}>
           {busy ? "Сохраняем…" : "Сохранить в GitHub"}
+        </button>
+        <button type="button" data-testid="admin-discard" disabled={!dirty || busy} onClick={() => void onDiscard()}>
+          Сбросить черновик
         </button>
       </div>
       {status ? <p className="hint">{status}</p> : null}
@@ -620,11 +636,12 @@ export function ToolsDrawer({
       <p className="hint">Все файлы будут заново зашифрованы одним коммитом. Сообщите новую фразу сотрудникам по защищённому каналу.</p>
       <label>
         Новая парольная фраза
-        <input type="password" value={nextPass} onChange={(event) => setNextPass(event.target.value)} autoComplete="new-password" />
+        <input data-testid="admin-rotate-pass" type="password" value={nextPass} onChange={(event) => setNextPass(event.target.value)} autoComplete="new-password" />
       </label>
       <div className="drawer-actions">
         <button
           type="button"
+          data-testid="admin-rotate"
           disabled={busy || nextPass.trim().length < 8}
           onClick={() => {
             setError(null);
@@ -636,5 +653,68 @@ export function ToolsDrawer({
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
     </section>
+  );
+}
+
+export function DeleteUnitDialog({
+  unit,
+  nestedUnits,
+  employees,
+  targets,
+  busy,
+  onCancel,
+  onCascade,
+  onReparent,
+}: {
+  unit: UnitDTO;
+  nestedUnits: number;
+  employees: number;
+  targets: UnitDTO[];
+  busy: boolean;
+  onCancel: () => void;
+  onCascade: () => void;
+  onReparent: (targetId: string) => void;
+}) {
+  const [targetId, setTargetId] = useState(targets[0]?.id ?? "");
+  const nonempty = nestedUnits > 0 || employees > 0;
+  return (
+    <div className="modal-scrim">
+      <div className="modal wide" role="alertdialog" aria-labelledby="delete-unit-title" data-testid="delete-unit-dialog">
+        <h2 id="delete-unit-title">Удалить «{unit.name}»?</h2>
+        {nonempty ? (
+          <p>
+            Внутри {nestedUnits} вложенных блоков и {employees} сотрудников. Можно удалить всё вместе или перенести содержимое
+            в другой блок того же уровня.
+          </p>
+        ) : (
+          <p>Блок будет удалён в черновике. Чтобы опубликовать изменение, сохраните коммит.</p>
+        )}
+        {nonempty && targets.length > 0 ? (
+          <label>
+            Перенести содержимое в
+            <select data-testid="delete-unit-target" value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+              {targets.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <div className="drawer-actions">
+          {nonempty && targets.length > 0 ? (
+            <button type="button" data-testid="delete-unit-reparent" disabled={busy || !targetId} onClick={() => onReparent(targetId)}>
+              Перенести и удалить блок
+            </button>
+          ) : null}
+          <button type="button" className="danger" data-testid="delete-unit-cascade" disabled={busy} onClick={onCascade}>
+            {busy ? "Выполняем…" : nonempty ? "Удалить вместе с содержимым" : "Удалить"}
+          </button>
+          <button type="button" onClick={onCancel}>
+            Отмена
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

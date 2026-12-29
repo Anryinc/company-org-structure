@@ -106,7 +106,36 @@ h3 { font-size: 1rem; margin: 18px 0 8px; }
 .matched-skills { color: var(--green); font-weight: 650; }
 .skills { margin-top: 18px; }
 .skill-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.skill-chip { padding: 8px 12px; border-radius: 20px; background: #f3f3f3; font-size: 0.86rem; }
+.skill-chip { padding: 8px 12px; border-radius: 20px; background: #f3f3f3; font-size: 0.86rem; display: inline-flex; gap: 8px; align-items: center; }
+.skill-chip button { border: 0; background: transparent; color: var(--danger); padding: 0; }
+.skill-editor { margin: 12px 0; display: grid; gap: 8px; }
+.skill-add { display: flex; gap: 8px; }
+.skill-add input { flex: 1; }
+.structure {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  bottom: 12px;
+  width: min(460px, calc(100% - 24px));
+  z-index: 11;
+  overflow: auto;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+  padding: 18px;
+}
+.structure-tree, .structure-tree ul { list-style: none; margin: 8px 0 0; padding: 0 0 0 12px; }
+.structure-tree > li { padding-left: 0; }
+.structure-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.structure-row strong { display: block; }
+.structure-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.structure-actions button { padding: 6px 10px; font-size: 0.82rem; }
 
 .search input, .drawer input, .drawer select, .modal input, .unlock input[type="password"], .unlock input[type="text"] {
   width: 100%;
@@ -209,6 +238,7 @@ button.danger { color: var(--danger); }
 }
 
 .viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+.stage.with-structure .viewport { left: min(460px, 46%); }
 .viewport:active { cursor: grabbing; }
 .world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .world.animated { transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -221,7 +251,7 @@ button.danger { color: var(--danger); }
 .edges .edge-line { fill: none; stroke: var(--edge); stroke-width: 2.2; }
 .edge-pulse { fill: var(--mint-2); opacity: 0.9; }
 
-.node { position: absolute; border-radius: 18px; overflow: hidden; }
+.node { position: absolute; border-radius: 18px; overflow: visible; }
 .node[data-type="company"] { background: var(--accent); color: #f7fff8; }
 .node[data-type="department"],
 .node[data-type="division"],
@@ -273,10 +303,14 @@ button.danger { color: var(--danger); }
   text-align: center;
 }
 .node[data-type="company"] .count { background: rgba(255, 255, 255, 0.18); color: white; }
-.node-tools { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; }
-.node:hover .node-tools, .node:focus-within .node-tools { opacity: 1; }
-@media (hover: none) { .node-tools { opacity: 1; } }
-.node-tools button { padding: 2px 8px; font-size: 0.75rem; background: var(--paper); }
+.node-tools { position: absolute; top: calc(100% + 4px); right: 0; display: flex; gap: 4px; opacity: 1; z-index: 2; }
+.node-tools button {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  background: var(--paper-2);
+  color: var(--ink);
+  border-color: rgba(40, 40, 40, 0.18);
+}
 
 .avatar {
   width: 36px;
@@ -331,7 +365,7 @@ button.danger { color: var(--danger); }
   right: 12px;
   bottom: 12px;
   width: min(420px, calc(100% - 24px));
-  z-index: 4;
+  z-index: 12;
   overflow: auto;
   background: var(--paper-2);
   border: 1px solid var(--line);
@@ -379,7 +413,7 @@ button.danger { color: var(--danger); }
 .modal-scrim {
   position: fixed;
   inset: 0;
-  z-index: 6;
+  z-index: 30;
   background: rgba(40, 70, 48, 0.42);
   display: grid;
   place-items: center;
@@ -397,9 +431,10 @@ button.danger { color: var(--danger); }
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 78px;
+  top: 88px;
+  bottom: auto;
   transform: translateX(-50%);
-  z-index: 7;
+  z-index: 40;
   background: var(--green);
   color: #f6fff7;
   border-radius: 999px;
@@ -463,10 +498,10 @@ button.danger { color: var(--danger); }
     width: 100%;
     height: auto;
     max-height: min(78dvh, 720px);
-    z-index: 8;
+    z-index: 12;
     border-radius: 22px 22px 0 0;
   }
   .zoombar { left: 8px; bottom: 8px; }
   .zoombar button { padding: 8px 10px; }
-  .toast { bottom: 16px; max-width: calc(100% - 24px); }
+  .toast { top: 88px; bottom: auto; max-width: calc(100% - 24px); }
 }

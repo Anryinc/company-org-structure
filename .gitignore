@@ -4,6 +4,9 @@ dist/
 .env.*
 *.log
 coverage/
+test-results/
+playwright-report/
+blob-report/
 .DS_Store
 private/
 *.plain.json
