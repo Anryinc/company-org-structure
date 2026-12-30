@@ -1,10 +1,10 @@
-import type { EmployeeDTO, UnitDTO, UnitType } from "../shared/types.js";
+import type { EmployeeDTO, UnitDTO } from "../shared/types.js";
 
 export type DepthLevel = "departments" | "divisions" | "employees";
 
 export type ChartNode = {
   key: string;
-  kind: "unit" | "employee";
+  kind: "unit" | "person";
   id: string;
   parentKey: string | null;
   x: number;
@@ -26,14 +26,6 @@ export type ChartLayout = {
   height: number;
 };
 
-const SIZE: Record<UnitType | "employee", { w: number; h: number }> = {
-  company: { w: 280, h: 86 },
-  department: { w: 280, h: 86 },
-  division: { w: 260, h: 78 },
-  team: { w: 248, h: 74 },
-  employee: { w: 268, h: 78 },
-};
-
 const GAP_X = 28;
 const GAP_Y = 78;
 const ROOT_GAP = 72;
@@ -46,16 +38,15 @@ export function setsEqual(a: Set<string>, b: Set<string>): boolean {
 }
 
 export function expansionFor(level: DepthLevel, units: UnitDTO[]): Set<string> {
+  const children = childrenMap(units);
   const next = new Set<string>();
   for (const unit of units) {
-    if (level === "departments" && unit.type === "company") next.add(unit.id);
-    if (
-      level === "divisions" &&
-      (unit.type === "company" || unit.type === "department" || unit.type === "division")
-    ) {
-      next.add(unit.id);
+    if (level === "employees") {
+      if ((children.get(unit.id) ?? []).length > 0) next.add(unit.id);
+      continue;
     }
-    if (level === "employees") next.add(unit.id);
+    if (isStop(unit, level, children)) continue;
+    if (hasStopDescendant(unit.id, level, children, units)) next.add(unit.id);
   }
   return next;
 }
@@ -76,27 +67,17 @@ export function buildLayout(opts: {
 }): ChartLayout {
   const units = filterUnits(opts.units, opts.companyId).slice().sort(compareUnits);
   const byParent = new Map<string | null, UnitDTO[]>();
+  const visible = new Set(units.map((unit) => unit.id));
   for (const unit of units) {
-    const list = byParent.get(unit.parentId) ?? [];
+    const parentId = unit.parentId && visible.has(unit.parentId) ? unit.parentId : null;
+    const list = byParent.get(parentId) ?? [];
     list.push(unit);
-    byParent.set(unit.parentId, list);
+    byParent.set(parentId, list);
   }
   for (const list of byParent.values()) list.sort(compareUnits);
 
-  const employeesByTeam = new Map<string, EmployeeDTO[]>();
-  for (const employee of opts.employees) {
-    if (opts.companyId && employee.companyId !== opts.companyId) continue;
-    const list = employeesByTeam.get(employee.unitId) ?? [];
-    list.push(employee);
-    employeesByTeam.set(employee.unitId, list);
-  }
-  for (const list of employeesByTeam.values()) {
-    list.sort((a, b) => a.fullName.localeCompare(b.fullName, "ru"));
-  }
-
-  const roots = (byParent.get(null) ?? [])
-    .filter((unit) => unit.type === "company")
-    .map((unit) => unitNode(unit, null));
+  const employeesById = new Map(opts.employees.map((employee) => [employee.id, employee]));
+  const roots = (byParent.get(null) ?? []).map((unit) => blockNode(unit, null));
 
   let x = PAD;
   for (const root of roots) {
@@ -137,43 +118,27 @@ export function buildLayout(opts: {
   }
   return { nodes, edges, width, height };
 
-  function unitNode(unit: UnitDTO, parentKey: string | null): Draft {
+  function blockNode(unit: UnitDTO, parentKey: string | null): Draft {
     const expanded = opts.expanded.has(unit.id);
-    const size = SIZE[unit.type];
+    const size = sizeOf(unit);
     const childUnits = byParent.get(unit.id) ?? [];
-    const staff = unit.type === "team" ? (employeesByTeam.get(unit.id) ?? []) : [];
     const children: Draft[] = [];
+    const key = unit.kind === "person" && unit.employeeId ? `employee:${unit.employeeId}` : `unit:${unit.id}`;
     if (expanded) {
-      for (const child of childUnits) children.push(unitNode(child, `unit:${unit.id}`));
-      for (const employee of staff) {
-        children.push({
-          key: `employee:${employee.id}`,
-          kind: "employee",
-          id: employee.id,
-          parentKey: `unit:${unit.id}`,
-          width: SIZE.employee.w,
-          height: SIZE.employee.h,
-          employee,
-          children: [],
-          expanded: false,
-          childCount: 0,
-          x: 0,
-          y: 0,
-          subtreeWidth: SIZE.employee.w,
-        });
-      }
+      for (const child of childUnits) children.push(blockNode(child, key));
     }
     return {
-      key: `unit:${unit.id}`,
-      kind: "unit",
+      key,
+      kind: unit.kind === "person" ? "person" : "unit",
       id: unit.id,
       parentKey,
       width: size.w,
       height: size.h,
       unit,
+      employee: unit.employeeId ? employeesById.get(unit.employeeId) : undefined,
       children,
       expanded,
-      childCount: childUnits.length + staff.length,
+      childCount: childUnits.length,
       x: 0,
       y: 0,
       subtreeWidth: 0,
@@ -183,7 +148,7 @@ export function buildLayout(opts: {
 
 type Draft = {
   key: string;
-  kind: "unit" | "employee";
+  kind: "unit" | "person";
   id: string;
   parentKey: string | null;
   width: number;
@@ -197,6 +162,57 @@ type Draft = {
   y: number;
   subtreeWidth: number;
 };
+
+function sizeOf(unit: UnitDTO): { w: number; h: number } {
+  if (unit.kind === "person") return { w: 292, h: 92 };
+  if (unit.levelRole === "company") return { w: 280, h: 86 };
+  if (unit.levelRole === "division") return { w: 260, h: 78 };
+  if (unit.levelRole === "team") return { w: 248, h: 74 };
+  return { w: 280, h: 86 };
+}
+
+function isStop(unit: UnitDTO, level: DepthLevel, children: Map<string, UnitDTO[]>): boolean {
+  if (level === "departments") return unit.levelRole === "department";
+  if (level === "divisions") {
+    if (unit.levelRole === "team") return true;
+    if (unit.levelRole === "division") return !hasRoleDescendant(unit.id, "team", children);
+    return false;
+  }
+  return unit.kind === "person";
+}
+
+function hasStopDescendant(id: string, level: DepthLevel, children: Map<string, UnitDTO[]>, units: UnitDTO[]): boolean {
+  const byId = new Map(units.map((unit) => [unit.id, unit]));
+  const stack = [...(children.get(id) ?? [])];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (isStop(current, level, children)) return true;
+    stack.push(...(children.get(current.id) ?? []));
+    void byId;
+  }
+  return false;
+}
+
+function hasRoleDescendant(id: string, role: UnitDTO["levelRole"], children: Map<string, UnitDTO[]>): boolean {
+  const stack = [...(children.get(id) ?? [])];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.levelRole === role) return true;
+    stack.push(...(children.get(current.id) ?? []));
+  }
+  return false;
+}
+
+function childrenMap(units: UnitDTO[]): Map<string, UnitDTO[]> {
+  const map = new Map<string, UnitDTO[]>();
+  for (const unit of units) {
+    if (!unit.parentId) continue;
+    const list = map.get(unit.parentId) ?? [];
+    list.push(unit);
+    map.set(unit.parentId, list);
+  }
+  return map;
+}
 
 function measure(node: Draft): number {
   if (node.children.length === 0) {
@@ -235,7 +251,7 @@ function filterUnits(units: UnitDTO[], companyId: string | null): UnitDTO[] {
   const inside = (id: string) => {
     let current = byId.get(id);
     let guard = 0;
-    while (current && guard < 16) {
+    while (current && guard < 64) {
       if (current.id === companyId) return true;
       current = current.parentId ? byId.get(current.parentId) : undefined;
       guard += 1;
@@ -247,7 +263,7 @@ function filterUnits(units: UnitDTO[], companyId: string | null): UnitDTO[] {
 
 function compareUnits(a: UnitDTO, b: UnitDTO): number {
   if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-  return a.name.localeCompare(b.name, "ru");
+  return a.displayName.localeCompare(b.displayName, "ru");
 }
 
 export function fitView(contentW: number, contentH: number, viewW: number, viewH: number) {

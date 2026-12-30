@@ -1,33 +1,4 @@
-import type { UnitDTO, UnitType } from "../shared/types.js";
-
-export const UNIT_LABEL: Record<UnitType, string> = {
-  company: "Компания",
-  department: "Департамент",
-  division: "Отдел",
-  team: "Команда",
-};
-
-export const CHILD_KIND: Record<UnitType, UnitType | "employee"> = {
-  company: "department",
-  department: "division",
-  division: "team",
-  team: "employee",
-};
-
-export const ADD_LABEL: Record<UnitType | "employee", string> = {
-  company: "Компания",
-  department: "Департамент",
-  division: "Отдел",
-  team: "Команда",
-  employee: "Сотрудник",
-};
-
-export const PARENT_TYPE: Record<UnitType, UnitType | null> = {
-  company: null,
-  department: "company",
-  division: "department",
-  team: "division",
-};
+import type { LevelRecord, UnitDTO } from "../shared/types.js";
 
 export const ACCENTS = ["#386340", "#2f6b4f", "#3d7a45", "#4d8a52", "#60996A"];
 
@@ -40,11 +11,11 @@ export function initials(name: string): string {
 
 export function ancestry(unit: UnitDTO, units: UnitDTO[]): string {
   const byId = new Map(units.map((item) => [item.id, item]));
-  const names = [unit.name];
+  const names = [unit.displayName];
   let current = unit.parentId ? byId.get(unit.parentId) : undefined;
   let guard = 0;
-  while (current && guard < 8) {
-    names.unshift(current.name);
+  while (current && guard < 64) {
+    names.unshift(current.displayName);
     current = current.parentId ? byId.get(current.parentId) : undefined;
     guard += 1;
   }
@@ -52,9 +23,14 @@ export function ancestry(unit: UnitDTO, units: UnitDTO[]): string {
 }
 
 export function companyAccent(companyId: string | null, units: UnitDTO[]): string {
-  const companies = units.filter((unit) => unit.type === "company");
+  const companies = units.filter((unit) => unit.levelRole === "company");
   const index = Math.max(0, companies.findIndex((company) => company.id === companyId));
   return ACCENTS[index % ACCENTS.length] ?? ACCENTS[0]!;
+}
+
+export function defaultLevelId(levels: LevelRecord[], kind: "person" | "structure"): string {
+  if (kind === "person") return levels.find((level) => level.role === "person")?.id ?? levels[0]?.id ?? "";
+  return levels.find((level) => level.role === "department")?.id ?? levels.find((level) => level.role !== "person")?.id ?? levels[0]?.id ?? "";
 }
 
 export function appBase(): string {

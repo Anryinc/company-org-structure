@@ -5,17 +5,21 @@ import { exportCsv, exportJson, importCsv, importJson } from "../data/import-exp
 import { hydrateOrg } from "../data/hydrate.js";
 import {
   cloneDocument,
+  createBlock,
   createEmployee,
-  createUnit,
+  createLevel,
   deleteEmployee,
+  deleteLevel,
   deleteUnit,
   ModelError,
+  reorderLevel,
   reorderUnit,
   setEmployeePhoto,
   setEmployeeSkills,
   unitContents,
+  updateBlock,
   updateEmployee,
-  updateUnit,
+  updateLevel,
   type UnitDeleteChoice,
 } from "../data/model.js";
 import { searchEmployees } from "../data/search.js";
@@ -30,12 +34,12 @@ import {
   readRepoFile,
 } from "../github/commit.js";
 import { parseOrgDocument } from "../shared/schema.js";
-import type { EmployeeDTO, OrgDocument, SearchHitDTO, UnitDTO, UnitType } from "../shared/types.js";
-import { ConfirmDialog, DeleteUnitDialog, EmployeeCard, EmployeeForm, TokenModal, ToolsDrawer, UnitForm, type EmployeeDraft } from "./components/Panels.js";
+import type { EmployeeDTO, LevelRecord, OrgDocument, SearchHitDTO, UnitDTO } from "../shared/types.js";
+import { BlockForm, ConfirmDialog, DeleteUnitDialog, EmployeeCard, EmployeeForm, TokenModal, ToolsDrawer, type BlockFormDraft, type EmployeeDraft } from "./components/Panels.js";
 import { reparentTargets, StructurePanel } from "./components/StructurePanel.js";
 import { OrgChart } from "./components/OrgChart.js";
 import { UnlockScreen } from "./components/Unlock.js";
-import { adminHref, appBase, CHILD_KIND, isAdminPath, isEmbedMode, viewerHref } from "./format.js";
+import { adminHref, appBase, isAdminPath, isEmbedMode, viewerHref } from "./format.js";
 import { clearRememberedKey, loadRememberedKey, saveRememberedKey } from "./keystore.js";
 import { activeDepth, buildLayout, expansionFor, setsEqual, type DepthLevel } from "./layout.js";
 import { photoMime, processPhoto } from "./photos.js";
@@ -44,8 +48,8 @@ type Panel =
   | { kind: "employee"; id: string }
   | { kind: "employee-form"; mode: "create"; unitId: string }
   | { kind: "employee-form"; mode: "edit"; id: string }
-  | { kind: "unit-form"; mode: "create"; unitType: UnitType; parentId: string | null }
-  | { kind: "unit-form"; mode: "edit"; id: string }
+  | { kind: "block-form"; mode: "create"; parentId: string | null }
+  | { kind: "block-form"; mode: "edit"; id: string }
   | { kind: "tools" };
 
 type ConfirmState = { title: string; text: string; confirmLabel?: string; run: () => Promise<void> };
@@ -68,6 +72,7 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [units, setUnits] = useState<UnitDTO[]>([]);
   const [employees, setEmployees] = useState<EmployeeDTO[]>([]);
+  const [levels, setLevels] = useState<LevelRecord[]>([]);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, Uint8Array>>({});
   const [deletedPhotos, setDeletedPhotos] = useState<string[]>([]);
@@ -107,6 +112,7 @@ export function App() {
     setDocumentState(next);
     setUnits(hydrated.units);
     setEmployees(hydrated.employees);
+    setLevels(hydrated.levels);
     if (!ready.current) {
       setExpanded(expansionFor("departments", hydrated.units));
       setFitSignal((value) => value + 1);
@@ -264,7 +270,7 @@ export function App() {
 
   const layout = useMemo(() => buildLayout({ units, employees, expanded, companyId }), [units, employees, expanded, companyId]);
   const depth = activeDepth(expanded, units);
-  const companies = units.filter((unit) => unit.type === "company").slice().sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ru"));
+  const companies = units.filter((unit) => unit.levelRole === "company").slice().sort((a, b) => a.sortOrder - b.sortOrder || a.displayName.localeCompare(b.displayName, "ru"));
   const admin = Boolean(adminRoute && token && unlocked);
 
   function mutate(recipe: (draft: OrgDocument) => void) {
@@ -279,7 +285,7 @@ export function App() {
     setExpanded((prev) => {
       const next = new Set(prev);
       const byId = new Map(units.map((unit) => [unit.id, unit]));
-      let current = byId.get(employee.unitId);
+      let current = employee.blockId ? byId.get(employee.blockId) : byId.get(employee.unitId);
       while (current) {
         next.add(current.id);
         current = current.parentId ? byId.get(current.parentId) : undefined;
@@ -301,11 +307,7 @@ export function App() {
   }
 
   function addChild(id: string) {
-    const unit = units.find((item) => item.id === id);
-    if (!unit) return;
-    const child = CHILD_KIND[unit.type];
-    if (child === "employee") setPanel({ kind: "employee-form", mode: "create", unitId: id });
-    else setPanel({ kind: "unit-form", mode: "create", unitType: child, parentId: id });
+    setPanel({ kind: "block-form", mode: "create", parentId: id });
   }
 
   async function saveEmployee(mode: "create" | "edit", id: string | null, draft: EmployeeDraft) {
@@ -337,7 +339,42 @@ export function App() {
     setToast("Карточка изменена. Сохраните коммит, чтобы опубликовать.");
   }
 
+  async function saveBlock(mode: "create" | "edit", id: string | null, draft: BlockFormDraft) {
+    if (!documentState) return;
+    const next = cloneDocument(documentState);
+    let employeeId = draft.employeeId;
+    if (draft.kind === "person" && draft.employee) {
+      if (mode === "edit" && employeeId) updateEmployee(next, employeeId, { ...draft.employee, unitId: draft.parentId || draft.employee.unitId });
+      else employeeId = createEmployee(next, { ...draft.employee, unitId: draft.parentId || "" }).id;
+    } else if (draft.kind === "person" && mode === "edit" && id && !employeeId) {
+      throw new ModelError("VALIDATION", "Выберите сотрудника");
+    }
+    if (draft.kind === "person" && !employeeId) throw new ModelError("VALIDATION", "Выберите сотрудника");
+    if (mode === "create") {
+      if (draft.kind === "person" && draft.employee) {
+        const created = next.units.find((unit) => unit.kind === "person" && unit.employeeId === employeeId);
+        if (created) updateBlock(next, created.id, { ...draft, employeeId, name: draft.employee.fullName });
+      } else {
+        createBlock(next, { kind: draft.kind, levelId: draft.levelId, name: draft.name, parentId: draft.parentId, employeeId });
+      }
+    } else if (id) {
+      updateBlock(next, id, { kind: draft.kind, levelId: draft.levelId, name: draft.name, parentId: draft.parentId, employeeId });
+    }
+    applyDocument(next, true);
+    setPanel(null);
+    setFitSignal((value) => value + 1);
+    setToast("Блок изменён. Сохраните коммит, чтобы опубликовать.");
+  }
+
   function askDeleteUnit(unit: UnitDTO) {
+    const counts = documentState ? unitContents(documentState, unit.id) : { units: 0, employees: 0 };
+    if (unit.kind === "person" && counts.units === 0 && unit.employeeId) {
+      const employee = employees.find((item) => item.id === unit.employeeId);
+      if (employee) {
+        askDeleteEmployee(employee);
+        return;
+      }
+    }
     setUnitDeleteId(unit.id);
   }
 
@@ -507,7 +544,7 @@ export function App() {
   }
 
   const selected = employees.find((item) => item.id === (panel?.kind === "employee" ? panel.id : panel?.kind === "employee-form" && panel.mode === "edit" ? panel.id : selectedId));
-  const editUnit = panel?.kind === "unit-form" && panel.mode === "edit" ? units.find((unit) => unit.id === panel.id) : undefined;
+  const editUnit = panel?.kind === "block-form" && panel.mode === "edit" ? units.find((unit) => unit.id === panel.id) : undefined;
   const deletingUnit = unitDeleteId ? units.find((unit) => unit.id === unitDeleteId) : undefined;
   const deletingCounts = deletingUnit && documentState ? unitContents(documentState, deletingUnit.id) : { units: 0, employees: 0 };
 
@@ -677,8 +714,8 @@ export function App() {
             <button type="button" data-testid="structure-toggle" onClick={() => setStructureOpen((value) => !value)}>
               {structureOpen ? "Скрыть структуру" : "Структура"}
             </button>
-            <button type="button" onClick={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}>
-              Добавить компанию
+            <button type="button" data-testid="admin-add-block" onClick={() => setPanel({ kind: "block-form", mode: "create", parentId: null })}>
+              Добавить блок
             </button>
             <button
               type="button"
@@ -700,25 +737,52 @@ export function App() {
           <StructurePanel
             units={units}
             employees={employees}
+            levels={levels}
             onClose={() => setStructureOpen(false)}
-            onAddCompany={() => setPanel({ kind: "unit-form", mode: "create", unitType: "company", parentId: null })}
-            onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
+            onAddRoot={() => setPanel({ kind: "block-form", mode: "create", parentId: null })}
+            onEditUnit={(id) => setPanel({ kind: "block-form", mode: "edit", id })}
+            onOpenEmployee={(id) => {
+              setSelectedId(id);
+              setPanel({ kind: "employee-form", mode: "edit", id });
+            }}
             onAddChild={addChild}
             onDeleteUnit={askDeleteUnit}
             onReorderUnit={(id, direction) => {
               mutate((draft) => reorderUnit(draft, id, direction));
               setFitSignal((value) => value + 1);
             }}
-            onEditEmployee={(id) => {
-              setSelectedId(id);
-              setPanel({ kind: "employee-form", mode: "edit", id });
+            onCreateLevel={(draft) => {
+              try {
+                mutate((next) => {
+                  createLevel(next, draft);
+                });
+              } catch (err) {
+                setToast(err instanceof ModelError ? err.message : "Не удалось добавить уровень");
+              }
             }}
-            onDeleteEmployee={askDeleteEmployee}
+            onUpdateLevel={(id, draft) => {
+              try {
+                mutate((next) => {
+                  updateLevel(next, id, draft);
+                });
+              } catch (err) {
+                setToast(err instanceof ModelError ? err.message : "Не удалось изменить уровень");
+              }
+            }}
+            onReorderLevel={(id, direction) => mutate((draft) => reorderLevel(draft, id, direction))}
+            onDeleteLevel={(id) => {
+              try {
+                mutate((draft) => deleteLevel(draft, id));
+              } catch (err) {
+                setToast(err instanceof ModelError ? err.message : "Не удалось удалить уровень");
+              }
+            }}
           />
         ) : null}
         <OrgChart
           layout={layout}
           units={units}
+          levels={levels}
           selectedId={selectedId}
           focusKey={focusKey}
           focusSerial={focusSerial}
@@ -738,7 +802,7 @@ export function App() {
             setPanel({ kind: "employee", id });
             setFocusKey(`employee:${id}`);
           }}
-          onEditUnit={(id) => setPanel({ kind: "unit-form", mode: "edit", id })}
+          onEditUnit={(id) => setPanel({ kind: "block-form", mode: "edit", id })}
           onAddChild={addChild}
           onDeleteUnit={(id) => {
             const unit = units.find((item) => item.id === id);
@@ -778,22 +842,17 @@ export function App() {
             onSubmit={(draft) => saveEmployee(panel.mode, panel.mode === "edit" ? panel.id : null, draft)}
           />
         ) : null}
-        {panel?.kind === "unit-form" ? (
-          <UnitForm
+        {panel?.kind === "block-form" ? (
+          <BlockForm
             mode={panel.mode}
-            unitType={panel.mode === "create" ? panel.unitType : (editUnit?.type ?? "company")}
             unit={editUnit}
             units={units}
+            employees={employees}
+            levels={levels}
             presetParentId={panel.mode === "create" ? panel.parentId : null}
             onCancel={() => setPanel(null)}
             onSubmit={async (draft) => {
-              mutate((next) => {
-                if (panel.mode === "create") createUnit(next, panel.unitType, draft);
-                else if (editUnit) updateUnit(next, editUnit.id, draft);
-              });
-              setPanel(null);
-              setFitSignal((value) => value + 1);
-              setToast("Блок изменён. Сохраните коммит, чтобы опубликовать.");
+              await saveBlock(panel.mode, editUnit?.id ?? null, draft);
             }}
             onDelete={editUnit ? () => askDeleteUnit(editUnit) : undefined}
           />

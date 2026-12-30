@@ -1,4 +1,5 @@
-import type { EmployeeRecord, OrgDocument, UnitRecord, UnitType } from "../shared/types.js";
+import { defaultLevels } from "../shared/levels.js";
+import type { BlockKind, EmployeeRecord, OrgDocument, UnitRecord } from "../shared/types.js";
 
 export const DEMO_PASSPHRASE = "demo-finframe-org";
 
@@ -10,8 +11,16 @@ function id(n: number): string {
 export function demoDocument(): OrgDocument {
   const units: UnitRecord[] = [];
   let unitSeq = 1;
-  const unit = (type: UnitType, name: string, parentId: string | null) => {
-    const next: UnitRecord = { id: id(unitSeq), type, name, parentId, sortOrder: unitSeq };
+  const unit = (levelId: string, name: string, parentId: string | null, kind: BlockKind = "structure", employeeId: string | null = null) => {
+    const next: UnitRecord = {
+      id: id(unitSeq),
+      kind,
+      levelId,
+      name,
+      parentId,
+      sortOrder: unitSeq,
+      employeeId,
+    };
     unitSeq += 1;
     units.push(next);
     return next.id;
@@ -83,7 +92,19 @@ export function demoDocument(): OrgDocument {
     return next.id;
   };
 
-  const orlov = person("Орлов Николай Сергеевич", "Генеральный директор", clearingLead, clearingLegal, "n.orlov@severny.example", "n_orlov", ["стратегия", "переговоры"]);
+  const orlov = person("Орлов Николай Сергеевич", "Генеральный директор", clearing, clearingLegal, "n.orlov@severny.example", "n_orlov", ["стратегия", "переговоры"]);
+  const orlovBlock = id(200);
+  units.push({
+    id: orlovBlock,
+    kind: "person",
+    levelId: "person",
+    name: "Орлов Николай Сергеевич",
+    parentId: clearing,
+    sortOrder: 1,
+    employeeId: orlov,
+  });
+  const admin = units.find((item) => item.id === clearingAdmin);
+  if (admin) admin.parentId = orlovBlock;
   const belova = person("Белова Марина Игоревна", "Директор по процессингу", processingOffice, clearingLegal, "m.belova@severny.example", "m_belova", ["процессинг", "менторство"]);
   const kim = person("Ким Андрей Павлович", "Руководитель СБП-эквайринга", instant, clearingLegal, "a.kim@severny.example", "a_kim", ["СБП", "маршрутизация"]);
   const sokolova = person("Соколова Дарья Викторовна", "Тимлид Instant", instant, clearingLegal, "d.sokolova@severny.example", "d_sokolova", ["эквайринг", "СБП"]);
@@ -133,5 +154,20 @@ export function demoDocument(): OrgDocument {
   link(orlova, mikhailov);
   link(nikulina, krylov);
 
-  return { version: 1, units, employees };
+  let personBlockSeq = 201;
+  for (const employee of employees) {
+    if (employee.id === orlov) continue;
+    units.push({
+      id: id(personBlockSeq),
+      kind: "person",
+      levelId: "person",
+      name: employee.fullName,
+      parentId: employee.unitId,
+      sortOrder: personBlockSeq,
+      employeeId: employee.id,
+    });
+    personBlockSeq += 1;
+  }
+
+  return { version: 2, levels: defaultLevels(), units, employees };
 }

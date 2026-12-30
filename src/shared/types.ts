@@ -1,11 +1,27 @@
+export type BlockKind = "person" | "structure";
+
+export type LevelRole = "company" | "department" | "division" | "team" | "person";
+
+/** Старые типы версии 1 совпадают с идентификаторами уровней по умолчанию. */
 export type UnitType = "company" | "department" | "division" | "team";
+
+export type LevelRecord = {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+  role: LevelRole | null;
+  sortOrder: number;
+};
 
 export type UnitRecord = {
   id: string;
-  type: UnitType;
+  kind: BlockKind;
+  levelId: string;
   name: string;
   parentId: string | null;
   sortOrder: number;
+  employeeId: string | null;
 };
 
 export type EmployeeRecord = {
@@ -22,12 +38,19 @@ export type EmployeeRecord = {
 };
 
 export type OrgDocument = {
-  version: 1;
+  version: 2;
+  levels: LevelRecord[];
   units: UnitRecord[];
   employees: EmployeeRecord[];
 };
 
-export type UnitDTO = UnitRecord;
+export type UnitDTO = UnitRecord & {
+  levelName: string;
+  levelColor: string;
+  levelIcon: string;
+  levelRole: LevelRole | null;
+  displayName: string;
+};
 
 export type SkillDTO = {
   id: string;
@@ -51,6 +74,7 @@ export type EmployeeDTO = {
   department: string;
   company: string;
   companyId: string;
+  blockId: string | null;
 };
 
 export type SearchHitDTO = EmployeeDTO & {
