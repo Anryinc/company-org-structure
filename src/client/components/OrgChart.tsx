@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { UnitDTO } from "../../shared/types.js";
-import { companyAccent, initials, UNIT_LABEL } from "../format.js";
+import type { LevelRecord, UnitDTO } from "../../shared/types.js";
+import { companyAccent, initials } from "../format.js";
+import { sortedLevels } from "../../shared/levels.js";
 import { fitView, type ChartLayout } from "../layout.js";
 
 type View = { x: number; y: number; scale: number };
@@ -8,6 +9,7 @@ type View = { x: number; y: number; scale: number };
 type Props = {
   layout: ChartLayout;
   units: UnitDTO[];
+  levels: LevelRecord[];
   selectedId: string | null;
   focusKey: string | null;
   focusSerial: number;
@@ -24,6 +26,7 @@ type Props = {
 export function OrgChart({
   layout,
   units,
+  levels,
   selectedId,
   focusKey,
   focusSerial,
@@ -186,60 +189,86 @@ export function OrgChart({
           })}
         </svg>
         {layout.nodes.map((node) => {
-          const companyId = node.employee?.companyId ?? companyOf(node.unit, units);
-          const accent = companyAccent(companyId, units);
-          const focused = node.id === selectedId || node.key === focusKey;
+          const companyId = node.employee?.companyId || companyOf(node.unit, units);
+          const accent = node.unit?.levelColor || companyAccent(companyId, units);
+          const focused = node.id === selectedId || node.key === focusKey || node.employee?.id === selectedId;
+          const person = node.kind === "person";
           return (
             <div
               key={node.key}
               className={focused ? "node focused" : "node"}
-              data-type={node.unit?.type ?? "employee"}
-              style={{ left: node.x, top: node.y, width: node.width, height: node.height, ["--accent" as string]: accent }}
+              data-type={person ? "person" : (node.unit?.levelRole ?? "structure")}
+              data-kind={person ? "person" : "structure"}
+              style={{
+                left: node.x,
+                top: node.y,
+                width: node.width,
+                height: node.height,
+                ["--accent" as string]: accent,
+                background: person || node.unit?.levelRole === "company" ? undefined : undefined,
+              }}
             >
-              {node.unit ? (
+              {person && node.employee ? (
                 <>
                   <button
                     type="button"
-                    className={node.childCount > 0 && !node.expanded ? "node-main has-count" : "node-main"}
-                    data-testid={`unit-${node.id}`}
-                    aria-expanded={node.expanded}
-                    onClick={() => onToggle(node.id)}
+                    className="node-main person"
+                    data-testid={`employee-${node.employee.id}`}
+                    onClick={() => onOpenEmployee(node.employee!.id)}
                   >
-                    <span className="node-kicker">{UNIT_LABEL[node.unit.type]}</span>
-                    <span className="node-title" title={node.unit.name}>
-                      {node.unit.name}
+                    <Avatar name={node.employee.fullName} photoUrl={node.employee.photoId ? photoUrls[node.employee.photoId] : undefined} />
+                    <span className="person-copy">
+                      <span className="node-kicker">
+                        {node.unit?.levelIcon} {node.unit?.levelName}
+                      </span>
+                      <span className="node-title" title={node.employee.fullName}>
+                        {node.employee.fullName}
+                      </span>
+                      <span className="node-kicker">{node.employee.position || "Сотрудник"}</span>
                     </span>
-                    {!node.expanded && node.childCount > 0 ? <span className="count">{node.childCount}</span> : null}
                   </button>
-                  {admin ? (
-                    <span className="node-tools">
-                      <button type="button" data-testid={`unit-edit-${node.id}`} aria-label={`Изменить: ${node.unit.name}`} onClick={() => onEditUnit(node.id)}>
-                        Изм.
-                      </button>
-                      <button type="button" aria-label={`Добавить внутрь: ${node.unit.name}`} onClick={() => onAddChild(node.id)}>
-                        +
-                      </button>
-                      <button type="button" data-testid={`unit-delete-${node.id}`} aria-label={`Удалить: ${node.unit.name}`} onClick={() => onDeleteUnit(node.id)}>
-                        Удал.
-                      </button>
-                    </span>
+                  {node.childCount > 0 ? (
+                    <button
+                      type="button"
+                      className="person-expand"
+                      data-testid={`unit-${node.id}`}
+                      aria-expanded={node.expanded}
+                      aria-label={node.expanded ? "Свернуть подчинённых" : "Показать подчинённых"}
+                      onClick={() => onToggle(node.id)}
+                    >
+                      {node.expanded ? "−" : node.childCount}
+                    </button>
                   ) : null}
                 </>
-              ) : node.employee ? (
+              ) : node.unit ? (
                 <button
                   type="button"
-                  className="node-main person"
-                  data-testid={`employee-${node.id}`}
-                  onClick={() => onOpenEmployee(node.id)}
+                  className={node.childCount > 0 && !node.expanded ? "node-main has-count" : "node-main"}
+                  data-testid={`unit-${node.id}`}
+                  aria-expanded={node.expanded}
+                  onClick={() => onToggle(node.id)}
                 >
-                  <Avatar name={node.employee.fullName} photoUrl={node.employee.photoId ? photoUrls[node.employee.photoId] : undefined} />
-                  <span className="person-copy">
-                    <span className="node-title" title={node.employee.fullName}>
-                      {node.employee.fullName}
-                    </span>
-                    <span className="node-kicker">{node.employee.position || "Сотрудник"}</span>
+                  <span className="node-kicker">
+                    {node.unit.levelIcon} {node.unit.levelName}
                   </span>
+                  <span className="node-title" title={node.unit.displayName}>
+                    {node.unit.displayName}
+                  </span>
+                  {!node.expanded && node.childCount > 0 ? <span className="count">{node.childCount}</span> : null}
                 </button>
+              ) : null}
+              {admin && node.unit ? (
+                <span className="node-tools">
+                  <button type="button" data-testid={`unit-edit-${node.id}`} aria-label={`Изменить: ${node.unit.displayName}`} onClick={() => onEditUnit(node.id)}>
+                    Изм.
+                  </button>
+                  <button type="button" aria-label={`Добавить внутрь: ${node.unit.displayName}`} onClick={() => onAddChild(node.id)}>
+                    +
+                  </button>
+                  <button type="button" data-testid={`unit-delete-${node.id}`} aria-label={`Удалить: ${node.unit.displayName}`} onClick={() => onDeleteUnit(node.id)}>
+                    Удал.
+                  </button>
+                </span>
               ) : null}
             </div>
           );
@@ -260,11 +289,11 @@ export function OrgChart({
         </button>
       </div>
       <ul className="legend">
-        <li><i data-swatch="company" /> Компания</li>
-        <li><i data-swatch="department" /> Департамент</li>
-        <li><i data-swatch="division" /> Отдел</li>
-        <li><i data-swatch="team" /> Команда</li>
-        <li><i data-swatch="employee" /> Сотрудник</li>
+        {sortedLevels(levels).map((level) => (
+          <li key={level.id}>
+            <i style={{ background: level.color }} /> {level.name}
+          </li>
+        ))}
       </ul>
       {layout.nodes.length === 0 ? (
         <div className="empty">
@@ -294,10 +323,11 @@ function companyOf(unit: UnitDTO | undefined, units: UnitDTO[]): string | null {
   const byId = new Map(units.map((item) => [item.id, item]));
   let current: UnitDTO | undefined = unit;
   let guard = 0;
-  while (current && guard < 8) {
-    if (current.type === "company") return current.id;
+  while (current && guard < 64) {
+    if (current.levelRole === "company") return current.id;
     current = current.parentId ? byId.get(current.parentId) : undefined;
     guard += 1;
+    if (guard > 64) break;
   }
   return null;
 }

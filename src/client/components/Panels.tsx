@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ContactError, mailtoHref, normalizeEmail, normalizeTelegram, telegramHref } from "../../shared/contacts.js";
 import { SkillError, normalizeSkillLabel } from "../../shared/skills.js";
-import type { EmployeeDTO, UnitDTO, UnitType } from "../../shared/types.js";
-import { ADD_LABEL, PARENT_TYPE, UNIT_LABEL, ancestry } from "../format.js";
+import type { BlockKind, EmployeeDTO, LevelRecord, UnitDTO } from "../../shared/types.js";
+import { ancestry, defaultLevelId } from "../format.js";
 import { Avatar } from "./OrgChart.js";
 
 export type EmployeeDraft = {
@@ -18,7 +18,14 @@ export type EmployeeDraft = {
   removePhoto: boolean;
 };
 
-type UnitDraft = { name: string; parentId: string | null };
+export type BlockFormDraft = {
+  kind: BlockKind;
+  levelId: string;
+  name: string;
+  parentId: string | null;
+  employeeId: string | null;
+  employee: EmployeeDraft | null;
+};
 
 export function EmployeeCard({
   employee,
@@ -67,15 +74,15 @@ export function EmployeeCard({
         </div>
         <div>
           <dt>Команда</dt>
-          <dd>{employee.team}</dd>
+          <dd>{employee.team || "Не указано"}</dd>
         </div>
         <div>
           <dt>Отдел</dt>
-          <dd>{employee.division}</dd>
+          <dd>{employee.division || "Не указано"}</dd>
         </div>
         <div>
           <dt>Департамент</dt>
-          <dd>{employee.department}</dd>
+          <dd>{employee.department || "Не указано"}</dd>
         </div>
         <div>
           <dt>Почта</dt>
@@ -95,7 +102,7 @@ export function EmployeeCard({
         </div>
         <div>
           <dt>Компания</dt>
-          <dd>{employee.company}</dd>
+          <dd>{employee.company || "Не указано"}</dd>
         </div>
       </dl>
       <section className="skills" aria-labelledby="skills-title">
@@ -159,13 +166,13 @@ export function EmployeeForm({
   onCancel: () => void;
   onSubmit: (draft: EmployeeDraft) => Promise<void>;
 }) {
-  const teams = units.filter((unit) => unit.type === "team");
+  const parents = units.slice().sort((a, b) => a.displayName.localeCompare(b.displayName, "ru"));
   const [fullName, setFullName] = useState(employee?.fullName ?? "");
   const [position, setPosition] = useState(employee?.position ?? "");
   const [email, setEmail] = useState(employee?.email ?? "");
   const [telegram, setTelegram] = useState(employee?.telegram ? `@${employee.telegram}` : "");
   const [legalEntity, setLegalEntity] = useState(employee?.legalEntity ?? "");
-  const [unitId, setUnitId] = useState(employee?.unitId ?? presetUnitId ?? teams[0]?.id ?? "");
+  const [unitId, setUnitId] = useState(employee?.unitId ?? presetUnitId ?? parents[0]?.id ?? "");
   const [managerId, setManagerId] = useState(employee?.managerId ?? "");
   const [skillList, setSkillList] = useState(employee?.skills.map((skill) => skill.label) ?? []);
   const [skillDraft, setSkillDraft] = useState("");
@@ -196,7 +203,7 @@ export function EmployeeForm({
 
   const entities = useMemo(() => {
     const values = new Set<string>();
-    for (const unit of units) if (unit.type === "company") values.add(unit.name);
+    for (const unit of units) if (unit.levelRole === "company") values.add(unit.name);
     for (const item of employees) if (item.legalEntity) values.add(item.legalEntity);
     return [...values];
   }, [units, employees]);
@@ -217,7 +224,7 @@ export function EmployeeForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!fullName.trim() || !legalEntity.trim() || !unitId) {
-      setError("Заполните ФИО, юридическое лицо и команду");
+      setError("Заполните ФИО, юридическое лицо и блок");
       return;
     }
     if (file && file.size > 5 * 1024 * 1024) {
@@ -290,11 +297,11 @@ export function EmployeeForm({
         <input value={telegram} onChange={(event) => setTelegram(event.target.value)} maxLength={64} autoComplete="off" placeholder="@username" spellCheck={false} />
       </label>
       <label>
-        Команда
+        Родительский блок
         <select value={unitId} onChange={(event) => setUnitId(event.target.value)} required>
-          {teams.map((team) => (
-            <option key={team.id} value={team.id}>
-              {ancestry(team, units)}
+          {parents.map((parent) => (
+            <option key={parent.id} value={parent.id}>
+              {ancestry(parent, units)}
             </option>
           ))}
         </select>
@@ -348,7 +355,7 @@ export function EmployeeForm({
           </button>
         </div>
       </div>
-      <p className="hint">Компания, отдел и департамент берутся из выбранной команды.</p>
+      <p className="hint">Компания, департамент, отдел и команда берутся из уровней блоков над человеком.</p>
       <label className="file">
         Фото
         <input
@@ -380,46 +387,92 @@ export function EmployeeForm({
   );
 }
 
-export function UnitForm({
+export function BlockForm({
   mode,
-  unitType,
   unit,
   units,
+  employees,
+  levels,
   presetParentId,
   onCancel,
   onSubmit,
   onDelete,
 }: {
   mode: "create" | "edit";
-  unitType: UnitType;
   unit?: UnitDTO;
   units: UnitDTO[];
+  employees: EmployeeDTO[];
+  levels: LevelRecord[];
   presetParentId: string | null;
   onCancel: () => void;
-  onSubmit: (draft: UnitDraft) => Promise<void>;
+  onSubmit: (draft: BlockFormDraft) => Promise<void>;
   onDelete?: () => void;
 }) {
-  const parentType = PARENT_TYPE[unitType];
-  const parents = units.filter((item) => item.type === parentType);
-  const [name, setName] = useState(unit?.name ?? "");
-  const [parentId, setParentId] = useState(unit?.parentId ?? presetParentId ?? parents[0]?.id ?? "");
+  const parents = units.filter((item) => item.id !== unit?.id);
+  const placed = new Set(units.filter((item) => item.kind === "person" && item.employeeId && item.id !== unit?.id).map((item) => item.employeeId));
+  const freeEmployees = employees.filter((item) => !placed.has(item.id)).slice().sort((a, b) => a.fullName.localeCompare(b.fullName, "ru"));
+  const [kind, setKind] = useState<BlockKind>(unit?.kind ?? "structure");
+  const [levelId, setLevelId] = useState(unit?.levelId ?? defaultLevelId(levels, unit?.kind ?? "structure"));
+  const [name, setName] = useState(unit?.kind === "structure" ? unit.name : "");
+  const [parentId, setParentId] = useState(unit?.parentId ?? presetParentId ?? "");
+  const [employeeMode, setEmployeeMode] = useState<"pick" | "create">(unit?.employeeId || freeEmployees.length > 0 ? "pick" : "create");
+  const [employeeId, setEmployeeId] = useState(unit?.employeeId ?? freeEmployees[0]?.id ?? "");
+  const linked = employees.find((item) => item.id === (unit?.employeeId ?? employeeId));
+  const [fullName, setFullName] = useState(linked?.fullName ?? "");
+  const [position, setPosition] = useState(linked?.position ?? "");
+  const [legalEntity, setLegalEntity] = useState(linked?.legalEntity ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function chooseKind(next: BlockKind) {
+    setKind(next);
+    setLevelId(defaultLevelId(levels, next));
+    setError(null);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) {
+    if (!levelId) {
+      setError("Выберите уровень");
+      return;
+    }
+    if (kind === "structure" && !name.trim()) {
       setError("Укажите название");
       return;
     }
-    if (parentType && !parentId) {
-      setError("Выберите родительский блок");
+    if (kind === "person" && employeeMode === "pick" && !employeeId) {
+      setError("Выберите сотрудника");
+      return;
+    }
+    if (kind === "person" && employeeMode === "create" && (!fullName.trim() || !legalEntity.trim())) {
+      setError("Укажите ФИО и юридическое лицо");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await onSubmit({ name: name.trim(), parentId: parentType ? parentId : null });
+      await onSubmit({
+        kind,
+        levelId,
+        name: name.trim(),
+        parentId: parentId || null,
+        employeeId: kind === "person" && employeeMode === "pick" ? employeeId : unit?.employeeId ?? null,
+        employee:
+          kind === "person" && employeeMode === "create"
+            ? {
+                fullName: fullName.trim(),
+                position: position.trim(),
+                email: linked?.email ?? null,
+                telegram: linked?.telegram ?? null,
+                legalEntity: legalEntity.trim(),
+                unitId: parentId || units[0]?.id || "",
+                managerId: linked?.managerId ?? null,
+                skills: linked?.skills.map((skill) => skill.label) ?? [],
+                file: null,
+                removePhoto: false,
+              }
+            : null,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сохранить");
       setBusy(false);
@@ -427,31 +480,97 @@ export function UnitForm({
   }
 
   return (
-    <form className="drawer" onSubmit={submit}>
+    <form className="drawer" onSubmit={submit} data-testid="block-form">
       <header className="drawer-head">
-        <p className="kicker">{UNIT_LABEL[unitType]}</p>
+        <p className="kicker">{mode === "create" ? "Новый блок" : "Изменить блок"}</p>
         <button type="button" className="text-btn" onClick={onCancel}>
           Закрыть
         </button>
       </header>
-      <h2>{mode === "create" ? `Новый блок: ${ADD_LABEL[unitType].toLocaleLowerCase("ru-RU")}` : "Изменить блок"}</h2>
+      <h2>{mode === "create" ? "Добавить блок" : unit?.displayName || "Блок"}</h2>
+      <div className="kind-toggle" role="radiogroup" aria-label="Вид блока" data-testid="block-kind-toggle">
+        <button type="button" role="radio" aria-checked={kind === "person"} data-testid="block-kind-person" className={kind === "person" ? "active" : ""} onClick={() => chooseKind("person")}>
+          Человек
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={kind === "structure"}
+          data-testid="block-kind-structure"
+          className={kind === "structure" ? "active" : ""}
+          onClick={() => chooseKind("structure")}
+        >
+          Структура
+        </button>
+      </div>
       <label>
-        Название
-        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={200} required />
-      </label>
-      {parentType ? (
-        <label>
-          Куда вложить
-          <select value={parentId ?? ""} onChange={(event) => setParentId(event.target.value)}>
-            {parents.map((parent) => (
-              <option key={parent.id} value={parent.id}>
-                {ancestry(parent, units)}
+        Уровень
+        <select data-testid="block-level" value={levelId} onChange={(event) => setLevelId(event.target.value)}>
+          {levels
+            .slice()
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((level) => (
+              <option key={level.id} value={level.id}>
+                {level.icon} {level.name}
               </option>
             ))}
-          </select>
+        </select>
+      </label>
+      <label>
+        Куда вложить
+        <select data-testid="block-parent" value={parentId} onChange={(event) => setParentId(event.target.value)}>
+          <option value="">Корень структуры</option>
+          {parents.map((parent) => (
+            <option key={parent.id} value={parent.id}>
+              {ancestry(parent, units)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {kind === "structure" ? (
+        <label>
+          Название
+          <input data-testid="block-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} required />
         </label>
       ) : (
-        <p className="hint">Компания находится в корне структуры.</p>
+        <>
+          <div className="kind-toggle slim" role="radiogroup" aria-label="Карточка сотрудника">
+            <button type="button" className={employeeMode === "pick" ? "active" : ""} data-testid="person-pick" onClick={() => setEmployeeMode("pick")}>
+              Выбрать сотрудника
+            </button>
+            <button type="button" className={employeeMode === "create" ? "active" : ""} data-testid="person-create" onClick={() => setEmployeeMode("create")}>
+              Создать карточку
+            </button>
+          </div>
+          {employeeMode === "pick" ? (
+            <label>
+              Сотрудник
+              <select data-testid="person-employee" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+                {freeEmployees.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.fullName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <>
+              <label>
+                ФИО
+                <input data-testid="person-fullname" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={200} />
+              </label>
+              <label>
+                Должность
+                <input value={position} onChange={(event) => setPosition(event.target.value)} maxLength={200} />
+              </label>
+              <label>
+                Оформлен
+                <input value={legalEntity} onChange={(event) => setLegalEntity(event.target.value)} maxLength={200} />
+              </label>
+            </>
+          )}
+          <p className="hint">Блок человека открывает карточку сотрудника: ФИО, фото и должность берутся из неё.</p>
+        </>
       )}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="drawer-actions">
@@ -683,8 +802,8 @@ export function DeleteUnitDialog({
         <h2 id="delete-unit-title">Удалить «{unit.name}»?</h2>
         {nonempty ? (
           <p>
-            Внутри {nestedUnits} вложенных блоков и {employees} сотрудников. Можно удалить всё вместе или перенести содержимое
-            в другой блок того же уровня.
+            Внутри {nestedUnits} вложенных блоков, из них людей: {employees}. Можно удалить всё вместе или перенести содержимое
+            в другой блок.
           </p>
         ) : (
           <p>Блок будет удалён в черновике. Чтобы опубликовать изменение, сохраните коммит.</p>

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { demoDocument } from "../src/data/demo.js";
+import { hydrateOrg } from "../src/data/hydrate.js";
 import {
   cloneDocument,
+  createBlock,
   createEmployee,
+  createLevel,
   createUnit,
   deleteEmployee,
   deleteUnit,
@@ -10,7 +13,9 @@ import {
   reorderUnit,
   setEmployeePhoto,
   setEmployeeSkills,
+  updateBlock,
   updateEmployee,
+  updateLevel,
   updateUnit,
 } from "../src/data/model.js";
 
@@ -30,15 +35,56 @@ describe("admin in-memory model", () => {
     expect(document.units.some((unit) => unit.id === company.id)).toBe(false);
   });
 
-  it("reparents children instead of deleting them and can reorder siblings", () => {
+  it("creates a person block and subordinates a department to it", () => {
     const document = cloneDocument(demoDocument());
-    const company = document.units.find((unit) => unit.type === "company")!;
-    const departments = document.units.filter((unit) => unit.parentId === company.id);
-    const source = departments[0]!;
-    const target = departments[1]!;
-    const child = document.units.find((unit) => unit.parentId === source.id)!;
-    deleteUnit(document, source.id, { mode: "reparent", targetId: target.id });
-    expect(document.units.some((unit) => unit.id === source.id)).toBe(false);
+    const company = document.units.find((unit) => unit.levelId === "company")!;
+    const employee = createEmployee(document, {
+      fullName: "Новиков Пётр Сергеевич",
+      position: "Директор",
+      email: null,
+      telegram: null,
+      legalEntity: "ООО «Северный Клиринг»",
+      unitId: company.id,
+      managerId: null,
+    });
+    const person = document.units.find((unit) => unit.employeeId === employee.id)!;
+    const department = createBlock(document, {
+      kind: "structure",
+      levelId: "department",
+      name: "Департамент при директоре",
+      parentId: person.id,
+      employeeId: null,
+    });
+    expect(department.parentId).toBe(person.id);
+    updateBlock(document, department.id, {
+      kind: "structure",
+      levelId: "division",
+      name: "Департамент при директоре",
+      parentId: person.id,
+      employeeId: null,
+    });
+    expect(document.units.find((unit) => unit.id === department.id)?.levelId).toBe("division");
+    const card = hydrateOrg(document).employees.find((item) => item.id === employee.id)!;
+    expect(card.company).toBe(company.name);
+    expect(() =>
+      createBlock(document, {
+        kind: "person",
+        levelId: "person",
+        name: employee.fullName,
+        parentId: company.id,
+        employeeId: employee.id,
+      }),
+    ).toThrow(/два блока|уже стоит/);
+  });
+
+  it("reparents children of a person block and can reorder siblings", () => {
+    const document = cloneDocument(demoDocument());
+    const company = document.units.find((unit) => unit.levelId === "company")!;
+    const director = document.units.find((unit) => unit.kind === "person" && unit.parentId === company.id)!;
+    const child = document.units.find((unit) => unit.parentId === director.id)!;
+    const target = document.units.find((unit) => unit.parentId === company.id && unit.kind === "structure")!;
+    deleteUnit(document, director.id, { mode: "reparent", targetId: target.id });
+    expect(document.units.some((unit) => unit.id === director.id)).toBe(false);
     expect(document.units.find((unit) => unit.id === child.id)?.parentId).toBe(target.id);
 
     const before = document.units
@@ -70,9 +116,9 @@ describe("admin in-memory model", () => {
     expect(document.employees.find((employee) => employee.id === report.id)?.managerId).toBeNull();
   });
 
-  it("creates and edits employees and skills", () => {
+  it("creates and edits employees, skills and levels", () => {
     const document = cloneDocument(demoDocument());
-    const team = document.units.find((unit) => unit.type === "team")!;
+    const team = document.units.find((unit) => unit.levelId === "team")!;
     const created = createEmployee(document, {
       fullName: "Тестов Иван Иванович",
       position: "Инженер",
@@ -96,5 +142,8 @@ describe("admin in-memory model", () => {
     const row = document.employees.find((employee) => employee.id === created.id);
     expect(row?.position).toBe("Старший инженер");
     expect(row?.skills).toEqual(["Go", "Kafka"]);
+    const level = createLevel(document, { name: "Направление", color: "#2f6b4f", icon: "Н", role: "department" });
+    updateLevel(document, level.id, { name: "Практика", color: "#2f6b4f", icon: "П", role: "department" });
+    expect(document.levels.find((item) => item.id === level.id)?.name).toBe("Практика");
   });
 });

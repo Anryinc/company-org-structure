@@ -160,7 +160,7 @@ test("admin can delete, reparent, edit and save through the mocked GitHub API", 
   await expect(page.getByTestId("structure-unit-00000000-0000-4000-8000-000000000002")).toHaveCount(0);
   await expect(page.getByTestId("structure-unit-00000000-0000-4000-8000-000000000003")).toBeVisible();
 
-  await page.getByTestId("structure-edit-employee-00000000-0000-4000-8000-000000000069").click();
+  await page.getByTestId("structure-card-employee-00000000-0000-4000-8000-000000000069").click();
   await page.getByTestId("employee-skill-input").fill("маршрутизация");
   await page.getByRole("button", { name: "Добавить", exact: true }).click();
   await page.locator(".drawer").getByRole("button", { name: "Сохранить" }).click();
@@ -238,7 +238,7 @@ test("photo upload, replacement and removal stay in the encrypted commit", async
   await installGithubMock(page, state);
   await unlockAdmin(page);
 
-  await page.getByTestId("structure-edit-employee-00000000-0000-4000-8000-000000000068").click();
+  await page.getByTestId("structure-card-employee-00000000-0000-4000-8000-000000000068").click();
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     "base64",
@@ -254,10 +254,45 @@ test("photo upload, replacement and removal stay in the encrypted commit", async
   expect(photoJson).toContain("ciphertext");
   expect(photoJson).not.toContain("Егоров");
 
-  await page.getByTestId("structure-edit-employee-00000000-0000-4000-8000-000000000068").click();
+  await page.getByTestId("structure-card-employee-00000000-0000-4000-8000-000000000068").click();
   await page.getByTestId("employee-remove-photo").click();
   await page.locator(".drawer").getByRole("button", { name: "Сохранить" }).click();
   await page.getByTestId("admin-save-bar").click();
   await expect(page.locator(".toast")).toContainText("Сохранено");
   expect(state.commits.at(-1)?.deletions.some((path) => path.endsWith(".enc"))).toBe(true);
+});
+
+test("admin creates a person block, nests a department under it and changes a level", async ({ page }) => {
+  const state = await freshState();
+  await installGithubMock(page, state);
+  await unlockAdmin(page);
+
+  await page.getByTestId("structure-add-company").click();
+  await expect(page.getByTestId("block-kind-toggle")).toBeVisible();
+  await page.getByTestId("block-kind-person").click();
+  await page.getByTestId("person-create").click();
+  await page.getByTestId("person-fullname").fill("Тестов Пётр Сергеевич");
+  await page.getByLabel("Должность").fill("Директор направления");
+  await page.getByLabel("Оформлен").fill("ООО «Северный Клиринг»");
+  await page.getByTestId("block-parent").selectOption({ label: "ООО «Северный Клиринг»" });
+  await page.locator(".drawer").getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByTestId("structure-panel")).toContainText("Тестов Пётр Сергеевич");
+
+  const personRow = page.locator("[data-testid^='structure-employee-']").filter({ hasText: "Тестов Пётр Сергеевич" });
+  await personRow.getByRole("button", { name: "+ Блок" }).click();
+  await page.getByTestId("block-kind-structure").click();
+  await page.getByTestId("block-name").fill("Департамент под директором");
+  await page.getByTestId("block-level").selectOption("department");
+  await page.locator(".drawer").getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByTestId("structure-panel")).toContainText("Департамент под директором");
+
+  const department = page.locator("[data-testid^='structure-unit-']").filter({ hasText: "Департамент под директором" });
+  await department.getByRole("button", { name: "Изменить" }).click();
+  await page.getByTestId("block-level").selectOption("division");
+  await page.locator(".drawer").getByRole("button", { name: "Сохранить" }).click();
+  await expect(department).toContainText("Отдел");
+
+  await page.getByTestId("depth-employees").click();
+  await expect(page.locator(".node[data-type='person']").filter({ hasText: "Орлов Николай Сергеевич" })).toBeVisible();
+  await expect(page.locator(".node[data-type='person'] .avatar").first()).toBeVisible();
 });
